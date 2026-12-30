@@ -567,6 +567,88 @@ describe('JobMatchPanel', () => {
             field.remove();
         });
 
+        test.each([
+            ['ok', 3],
+            ['no_matches', 0],
+        ])('saving priorities while ranked returns 503 clears no_preferences (next status %s, #624)', async (nextState, nextCount) => {
+            let saved = false;
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) return Promise.resolve(jsonResponse({}, 503));
+                if (url.includes('/status/')) {
+                    return Promise.resolve(jsonResponse(saved
+                        ? statusPayload(nextState)
+                        : statusPayload('no_preferences', {
+                            message: "There are active job listings, but you haven't shared your preferences yet.",
+                        })));
+                }
+                return Promise.resolve(jsonResponse(matchPayload(saved ? nextCount : 0, [])));
+            });
+            render(<JobMatchPanel/>);
+            expect(await screen.findByTestId('empty-state-no_preferences')).toHaveTextContent(
+                "you haven't shared your preferences yet",
+            );
+            expect(screen.getByTestId('refresh-failed-notice')).toBeInTheDocument();
+
+            saved = true;
+            act(() => {
+                setPrioritiesRevision((getWorkspaceSnapshot().prioritiesRevision ?? 0) + 1);
+            });
+
+            expect(await screen.findByTestId('job-match-error')).toBeInTheDocument();
+            expect(screen.queryByTestId('empty-state-no_preferences')).toBeNull();
+            expect(screen.getByTestId('job-match-panel')).not.toHaveTextContent(
+                /haven.t shared your preferences/i,
+            );
+            expect(screen.getByTestId('job-match-panel')).not.toHaveTextContent('ready to review');
+            expect(screen.getByTestId('job-match-panel')).not.toHaveTextContent('No matches for your current requirements');
+        });
+
+        test('a failed ranked read after a prerequisite state applies a new prerequisite status under the notice (#624)', async () => {
+            let currentState = 'no_preferences';
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) return Promise.resolve(jsonResponse({}, 503));
+                if (url.includes('/status/')) return Promise.resolve(jsonResponse(statusPayload(currentState)));
+                return Promise.resolve(jsonResponse(matchPayload(0, [])));
+            });
+            render(<JobMatchPanel/>);
+            expect(await screen.findByTestId('empty-state-no_preferences')).toBeInTheDocument();
+
+            currentState = 'crawl_running';
+            act(() => {
+                setPrioritiesRevision((getWorkspaceSnapshot().prioritiesRevision ?? 0) + 1);
+            });
+
+            expect(await screen.findByTestId('empty-state-crawl_running')).toBeInTheDocument();
+            expect(screen.queryByTestId('empty-state-no_preferences')).toBeNull();
+            expect(screen.getByTestId('refresh-failed-notice')).toHaveTextContent('Couldn’t load your matches.');
+        });
+
+        test('a failed ranked read over an existing list applies the fresh status while keeping the list (#624)', async () => {
+            let failing = false;
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) {
+                    return Promise.resolve(failing ? jsonResponse({}, 503) : jsonResponse(rankedPayload([sampleJobMatch])));
+                }
+                if (url.includes('/status/')) {
+                    return Promise.resolve(jsonResponse(failing
+                        ? statusPayload('partial_coverage', {coverage: {enabled_sources: 3, failing_sources: 1}})
+                        : statusPayload('ok')));
+                }
+                return Promise.resolve(jsonResponse(matchPayload(1, [sampleJobMatch])));
+            });
+            render(<JobMatchPanel/>);
+            expect(await screen.findByTestId('ranked-job-42')).toBeInTheDocument();
+
+            failing = true;
+            fireEvent.click(screen.getByTestId('job-match-refresh'));
+
+            const notice = await screen.findByTestId('refresh-failed-notice');
+            expect(notice).toHaveTextContent('Couldn’t refresh.');
+            expect(notice).toHaveTextContent('1 of 3 job sources aren’t returning listings.');
+            expect(screen.getByTestId('ranked-job-42')).toBeInTheDocument();
+            expect(screen.queryByTestId('job-match-error')).toBeNull();
+        });
+
         test('a rejected ranked fetch shows the error card', async () => {
             const mock = global.fetch as jest.Mock;
             mock.mockImplementation((url: string) => (url.includes('/ranked/')
