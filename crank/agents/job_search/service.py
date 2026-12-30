@@ -159,7 +159,7 @@ class JobSearchOrchestrator:
     preference_service:
         Preference lifecycle service implementing :class:`PreferenceService`.
     org_datasource:
-        Bounded organization query; defaults to the active/public ORM query.
+        Bounded organization query; defaults to the active-only ORM query.
     score_datasource:
         Bounded score-summary query; defaults to the ORM average-query.
     """
@@ -307,7 +307,7 @@ class JobSearchOrchestrator:
         and invalid preference patches. Preference patches are applied only
         after every validation gate passes.
         """
-        # 1. Bounded, server-controlled dataset (active/public only).
+        # 1. Bounded, server-controlled dataset (active only).
         org_rows = self._load_organization_catalog()
         # Tool telemetry counts only what the tools returned, not pinned rows.
         org_result_count = len(org_rows)

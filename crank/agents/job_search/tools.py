@@ -180,7 +180,7 @@ def query_active_organizations(
     """Validate the request and return bounded, normalized organization rows.
 
     This is the public "tool" surface. ``datasource`` defaults to the Django
-    ORM query (active/public only) and may be injected in tests.
+    ORM query (active only) and may be injected in tests.
     """
     normalized = validate_organization_filters(filters)
     capped = clamp_result_limit(limit, maximum=MAX_ORGANIZATION_RESULTS)
@@ -402,7 +402,7 @@ def default_job_listing_datasource(
 
     queryset = JobListing.objects.all()
     # The default manager already filters to active listings, but be explicit.
-    # A listing linked to a hidden (inactive or non-public) organization never
+    # A listing linked to a hidden (inactive) organization never
     # reaches the model, its citations or its job cards (issue #536).
     queryset = queryset.filter(
         visible_employer_q(), status=JobListing.Status.ACTIVE

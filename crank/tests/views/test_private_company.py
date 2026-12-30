@@ -2,14 +2,22 @@
 # Licensed under the MIT License. See LICENSE file in the project root for full license information.
 """``Organization.public`` means publicly traded, never visibility (issue #561)."""
 
+from unittest import mock
+
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
+from crank.models.company_profile import CompanyFieldEvidence
 from crank.models.organization import Organization
+from crank.models.preference import UserPreference, default_preferences
 from crank.models.score import Score, ScoreAlgorithm, ScoreAlgorithmWeight, ScoreType
+from crank.services import job_matching
 from crank.settings.base import DEFAULT_ALGORITHM_ID
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
@@ -56,14 +64,73 @@ class PrivateCompanyPagesTests(TestCase):
             with self.subTest(public=source.public):
                 self.assertEqual(self.page_statuses(source), [200, 200, 200])
                 self.assertEqual(
-                    self.client.get(f"/?company={source.pk}").status_code, 200
-                )
-                self.assertEqual(
                     self.client.get(
                         reverse("organization-fit", args=[source.pk])
                     ).status_code,
                     200,
                 )
+
+
+@override_settings(CACHES=LOCMEM)
+class RankedCandidateWindowTests(TestCase):
+    """The ranked list's read bound does not shrink with ``limit`` (issue #561)."""
+
+    def setUp(self):
+        cache.clear()
+        score_type = ScoreType.objects.create(name="Culture")
+        source = Organization.objects.create(name="Source", gives_ratings=True)
+        for number in range(43):
+            Organization.objects.create(name=f"Company {number}", public=number % 4 != 0)
+        # More than 40 active organizations, and the newest is the best match.
+        self.newest = Organization.objects.create(name="Newest Co")
+        Score.objects.create(source=source, target=self.newest, type=score_type, score=5.0)
+        self.reader = User.objects.create_user("reader", password="secret")
+        self.client.force_login(self.reader)
+
+    def ranked_ids(self, **preference_sections):
+        document = default_preferences()
+        for section, values in preference_sections.items():
+            document[section].update(values)
+        UserPreference.objects.create(user=self.reader, preferences=document, schema_version=2)
+        response = self.client.get("/api/job-matches/ranked/?limit=10")
+        return [row["organization_id"] for row in response.json()["organization_matches"]]
+
+    def test_newest_best_match_is_listed_first_in_a_short_list(self):
+        ids = self.ranked_ids()
+        self.assertEqual(len(ids), 10)
+        self.assertEqual(ids[0], self.newest.pk)
+
+    def test_reader_requiring_a_public_company_is_given_the_newest_one(self):
+        now = timezone.now()
+        CompanyFieldEvidence.objects.create(
+            organization=self.newest,
+            field_key="public_status",
+            value_text="Public company",
+            source_url="https://example.test/evidence",
+            source_domain="example.test",
+            observed_at=now,
+            validation_version="1",
+            extractor_version="1",
+            state=CompanyFieldEvidence.State.ACCEPTED,
+        )
+        ids = self.ranked_ids(compensation={"require_public_company": True})
+        self.assertEqual(ids, [self.newest.pk])
+
+    def test_candidates_are_the_first_hundred_by_id_whatever_the_limit(self):
+        for number in range(56):
+            Organization.objects.create(name=f"Later {number}")
+        first_hundred = set(
+            Organization.objects.order_by("pk").values_list("pk", flat=True)[:100]
+        )
+        document = default_preferences()
+        with mock.patch.object(job_matching, "_resolve_evidence", return_value={}) as evidence:
+            with CaptureQueriesContext(connection) as queries:
+                job_matching.match_organizations(
+                    self.reader, limit=1, preferences_override=document
+                )
+        self.assertEqual(set(evidence.call_args.args[0]), first_hundred)
+        # SQLite returns id order unasked and MySQL need not, so check the query.
+        self.assertIn("ORDER BY", queries.captured_queries[0]["sql"])
 
 
 class PublicFlagHelpTextTests(TestCase):

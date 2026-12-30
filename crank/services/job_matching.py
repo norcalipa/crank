@@ -712,7 +712,8 @@ def match_organizations(
     """Return ranked organization matches for *user*.
 
     1. Read preferences → JobCriteria.
-    2. Query active organizations.
+    2. Query active organizations: the first ``MAX_MATCH_RESULTS * 4`` by id,
+       whatever ``limit`` is.
     3. Hard-filter (public-only, RTO ceiling, exclusions).
     4. Order survivors by the priorities they meet (the figure the company
        view prints), then by the ratings average, then by id.
@@ -729,8 +730,10 @@ def match_organizations(
 
     capped = max(1, min(limit, MAX_MATCH_RESULTS))
     if queryset is None:
-        queryset = visible_organizations()
-    orgs = list(queryset[:capped * 4])
+        queryset = visible_organizations().order_by("pk")
+    # The read bound ignores ``limit``: a short list must still rank everyone
+    # read. It stays because ratings are loaded one organization at a time.
+    orgs = list(queryset[:MAX_MATCH_RESULTS * 4])
 
     org_ids = {int(org.pk) for org in orgs if getattr(org, "pk", None)}
     evidence = _resolve_evidence(list(org_ids))
