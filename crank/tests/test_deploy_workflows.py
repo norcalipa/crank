@@ -256,10 +256,55 @@ def _manifest_documents():
     return documents
 
 
-# Pre-existing k8s/ CronJobs that load crank-config without the fats hostAliases.
-# Not changed by #555; tracked in https://github.com/norcalipa/crank/issues/615.
-# Remove a name when its manifest is fixed.
-HOSTALIASES_FOLLOW_UP = {"crank-crawl-organizations", "crank-healthcheck", "crank-gather-scores"}
+NETWORK_KEYS = ("hostAliases", "dnsPolicy", "dnsConfig")
+REFERENCE_CRONJOB = "crank-agent-noop"
+RETIRED_ADDRESSES = ("10.0.0.10", "10.2.2.10")
+
+
+def network_drift_problems(documents):
+    """(j) A CronJob that loads ``crank-config`` has the reference network settings.
+
+    ``hostAliases``, ``dnsPolicy`` and ``dnsConfig`` must equal those of the
+    reference CronJob in full, including the resolver options.
+    """
+    cronjobs = {
+        d["metadata"]["name"]: _pod_specs(d)
+        for d in documents
+        if isinstance(d, dict) and d.get("kind") == "CronJob"
+    }
+    if REFERENCE_CRONJOB not in cronjobs:
+        return [f"{REFERENCE_CRONJOB}: reference CronJob not found"]
+    reference = cronjobs[REFERENCE_CRONJOB]
+    return [
+        f"{name}: {key}"
+        for name, pod in cronjobs.items()
+        if any(
+            (r.get("configMapRef") or {}).get("name") == "crank-config"
+            for c in (pod.get("containers") or [])
+            for r in (c.get("envFrom") or [])
+        )
+        for key in NETWORK_KEYS
+        if pod.get(key) != reference.get(key)
+    ]
+
+
+def retired_address_problems(texts):
+    """(k) No manifest names a retired address of the k3s host."""
+    return [
+        f"{name}: {address}"
+        for name, text in texts.items()
+        for address in RETIRED_ADDRESSES
+        if address in text
+    ]
+
+
+def _manifest_texts():
+    return {
+        path.relative_to(REPO_ROOT).as_posix(): path.read_text(encoding="utf-8")
+        for folder in ("k8s", "deploy")
+        for path in sorted((REPO_ROOT / folder).rglob("*"))
+        if path.is_file()
+    }
 
 
 def _deploy_cronjobs():
@@ -297,9 +342,9 @@ class DeployWorkflowLintTests(SimpleTestCase):
         self.assertEqual(
             trigger_path_problems(texts["update-home-deployment.yml"], build, _deploy_cronjobs()), []
         )
-        self.assertEqual(
-            set(hostalias_problems(_manifest_documents())), HOSTALIASES_FOLLOW_UP
-        )
+        self.assertEqual(hostalias_problems(_manifest_documents()), [])
+        self.assertEqual(network_drift_problems(_manifest_documents()), [])
+        self.assertEqual(retired_address_problems(_manifest_texts()), [])
 
     def test_the_deploy_cronjobs_are_found(self):
         self.assertEqual(
@@ -507,3 +552,34 @@ class DeployWorkflowLintTests(SimpleTestCase):
                 self.assertTrue(
                     {"crank-job-pipeline", "crank-match-recompute"} <= set(hostalias_problems(documents))
                 )
+
+    # (j)
+    def test_a_cronjob_that_differs_from_the_reference_is_flagged(self):
+        for name in ("crank-crawl-organizations", "crank-healthcheck", "crank-gather-scores"):
+            for key, mutate in (
+                ("hostAliases", lambda pod: pod.pop("hostAliases")),
+                ("dnsPolicy", lambda pod: pod.pop("dnsPolicy")),
+                ("dnsConfig", lambda pod: pod["dnsConfig"]["options"][0].update(value="5")),
+            ):
+                documents = _manifest_documents()
+                (document,) = [
+                    d for d in documents
+                    if d["kind"] == "CronJob" and d["metadata"]["name"] == name
+                ]
+                mutate(_pod_specs(document))
+                with self.subTest(cronjob=name, key=key):
+                    self.assertEqual(network_drift_problems(documents), [f"{name}: {key}"])
+        self.assertEqual(
+            network_drift_problems([None, {"kind": "Namespace"}]),
+            ["crank-agent-noop: reference CronJob not found"],
+        )
+
+    # (k)
+    def test_a_retired_address_is_flagged(self):
+        texts = _manifest_texts()
+        name = "k8s/cron-gather-scores.yml"
+        for address in RETIRED_ADDRESSES:
+            mutated = dict(texts, **{name: texts[name].replace("192.168.0.10", address)})
+            with self.subTest(address=address):
+                self.assertNotEqual(mutated, texts)
+                self.assertEqual(retired_address_problems(mutated), [f"{name}: {address}"])
