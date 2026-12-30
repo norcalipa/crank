@@ -280,6 +280,71 @@ test.describe('company view (issue #486b)', () => {
         }
     });
 
+    // Each evidence row, in document order, across both groups: where it and its
+    // value cell start and end, and how far the badge sits below the label.
+    async function measureEvidenceRows(page: Page) {
+        await opener(page).click();
+        await expect(page.getByTestId('evidence-details')).toBeVisible();
+        return page.locator('.evidence-row').evaluateAll((rows) => rows.map((row) => {
+            const centre = (box: DOMRect) => box.top + box.height / 2;
+            const box = row.getBoundingClientRect();
+            const label = (row.children[0] as HTMLElement).getBoundingClientRect();
+            const value = (row.querySelector('.evidence-row-value') as HTMLElement).getBoundingClientRect();
+            const badge = (row.querySelector('[class*="badge"]') as HTMLElement).getBoundingClientRect();
+            const action = row.querySelector('.correction-action');
+            return {
+                unknown: (row.getAttribute('data-testid') || '').startsWith('field-unverified-'),
+                top: box.top,
+                below: box.bottom - value.bottom,
+                bottom: box.bottom,
+                labelToBadge: centre(badge) - centre(label),
+                actionHeight: action ? action.getBoundingClientRect().height : null,
+            };
+        }));
+    }
+
+    for (const width of [1440, 1280, 375]) {
+        test(`evidence dividers are equally spaced, also between the last row with evidence and the first unknown one, at ${width}px (issue #574)`, async ({page}) => {
+            await page.setViewportSize({width, height: 900});
+            await login(page);
+            for (const signedIn of [true, false]) {
+                if (!signedIn) await page.context().clearCookies();
+                await page.goto('/');
+                const rows = await measureEvidenceRows(page);
+                const boundary = rows.findIndex((row) => row.unknown);
+                expect(boundary).toBeGreaterThan(1);
+                // The space above each divider under a row with evidence: the
+                // row's own bottom padding plus whatever separates it from the next.
+                const above = rows.slice(0, boundary).map((row, i) => rows[i + 1].top - row.bottom + row.below);
+                for (const space of above) {
+                    expect(Math.abs(space - above[0]), `signedIn=${signedIn} ${above.join(', ')}`).toBeLessThan(1);
+                }
+            }
+        });
+    }
+
+    test('at 375px signed out an unknown badge sits as close under its label as a badge with evidence (issue #574)', async ({page}) => {
+        await page.setViewportSize({width: 375, height: 812});
+        await login(page);
+        await page.goto('/');
+        const signedIn = await measureEvidenceRows(page);
+        for (const row of signedIn.filter((r) => r.unknown)) {
+            // The real control keeps its touch target.
+            expect(row.actionHeight).toBeGreaterThanOrEqual(44);
+        }
+        await page.context().clearCookies();
+        await page.goto('/');
+        const rows = await measureEvidenceRows(page);
+        const known = rows.filter((row) => !row.unknown);
+        const unknown = rows.filter((row) => row.unknown);
+        expect(known.length).toBeGreaterThan(0);
+        expect(unknown.length).toBeGreaterThan(0);
+        for (const row of unknown) {
+            expect(Math.abs(row.labelToBadge - known[0].labelToBadge)).toBeLessThan(2);
+            expect(row.labelToBadge).toBeLessThan(28);
+        }
+    });
+
     // Hands out the pending list from memory and stores nothing: the POST is stubbed
     // (corrections.spec.ts spends the seeded user's hourly allowance).
     async function stubCorrections(page: Page, initial: Array<Record<string, unknown>> = []) {

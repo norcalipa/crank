@@ -190,8 +190,10 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
                     })}
                 </div>
             )}
+            {/* Directly under the rows with evidence the two groups are one list:
+                no margin, so the divider between them sits like every other. */}
             {unverified.length > 0 && (
-                <div className="mt-2 evidence-group" data-testid="unverified-fields">
+                <div className={fields.length > 0 ? 'evidence-group' : 'mt-2 evidence-group'} data-testid="unverified-fields">
                     {unverified.map(key => (
                         <div className="row align-items-baseline evidence-row" key={key}
                              data-testid={`field-unverified-${key}`}>

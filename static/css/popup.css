@@ -5682,6 +5682,14 @@ span.priority-chip-button { cursor: default; }
         margin-left: 0;
     }
 
+    /* Stacked, the value starts right under its label. The touch-target height
+       belongs to side-by-side rows: here it only pushes a lone "Unknown" badge
+       away from its label. The link keeps its own 44px. */
+    .company-view .evidence-row-value {
+        min-block-size: 0;
+        align-content: flex-start;
+    }
+
     .company-view .row > .text-end {
         text-align: left !important;
     }
