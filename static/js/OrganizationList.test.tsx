@@ -4388,5 +4388,72 @@ describe('OrganizationList', () => {
             render(<OrganizationList organizations={organizations} isAuthenticated={false} canSuggestCompany={true} />);
             expect(screen.getByTestId('suggest-company-empty-btn')).toBeInTheDocument();
         });
+
+        test('a purge removes the empty-state link', () => {
+            window.history.replaceState({}, '', '/?search=zzz-no-match');
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} canSuggestCompany={true} />);
+            expect(screen.getByTestId('suggest-company-empty-btn')).toBeInTheDocument();
+            purge();
+            expect(screen.queryByTestId('suggest-company-empty-btn')).not.toBeInTheDocument();
+        });
+
+        test('a purge on a page whose account was never observed signs it out until a check succeeds', async () => {
+            uninstall = installWorkspacePersistence();
+            hydrate({unobserved: true});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} signInUrlTemplate="/accounts/login/?next=/c/__COMPANY_ID__/" />);
+            expectSuggestButtons(true);
+
+            purge();
+            expectSuggestButtons(false);
+            hydrate({unobserved: true});
+            await settle();
+            expectSuggestButtons(false);
+            fireEvent.click(screen.getAllByText('Organization 1')[0]);
+            expect(await screen.findByTestId('company-sign-in-cta')).toBeInTheDocument();
+            expect(screen.queryByTestId('company-chat-cta')).not.toBeInTheDocument();
+            expect(correctionCalls()).toHaveLength(0);
+
+            hydrate({authenticated: true, username: 'bob'});
+            expectSuggestButtons(true);
+            expect(await screen.findByTestId('company-chat-cta')).toBeInTheDocument();
+        });
+
+        test.each([
+            ['suggest-company-btn', '/'],
+            ['suggest-company-footer-btn', '/'],
+            ['suggest-company-empty-btn', '/?search=zzz-no-match'],
+        ])('focus on %s moves to the results when a purge removes it', (testId, url) => {
+            window.history.replaceState({}, '', url);
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            screen.getByTestId(testId).focus();
+            purge();
+            expect(screen.queryByTestId(testId)).not.toBeInTheDocument();
+            expect(screen.getByTestId('organization-results-region')).toHaveFocus();
+        });
+
+        test('a purge leaves focus alone on a control that stays, and on <body>', () => {
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            const search = screen.getByRole('textbox', {name: 'Search companies'});
+            search.focus();
+            purge();
+            expect(search).toHaveFocus();
+            hydrate({authenticated: true, username: 'bob'});
+            search.blur();
+            purge();
+            expect(document.body).toHaveFocus();
+        });
+
+        test('a first observation that keeps the button keeps its focus', () => {
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            screen.getByTestId('suggest-company-btn').focus();
+            act(() => setWorkspaceAccount({status: 'authenticated', key: 'ann'}));
+            expect(screen.getByTestId('suggest-company-btn')).toHaveFocus();
+        });
     });
 });

@@ -245,39 +245,99 @@ test.describe('company view (issue #486b)', () => {
         await expect(page.getByTestId('suggest-company-btn')).toHaveCount(0);
     });
 
-    test('an evidence row without evidence keeps its height and even spacing whether or not "Suggest a value" is shown (issue #574)', async ({page}) => {
-        await page.setViewportSize({width: 1280, height: 900});
-        const measure = async () => {
+    for (const width of [1440, 1280]) {
+        test(`an unknown evidence row is evenly spaced and no taller than its content signed out, at ${width}px (issue #574)`, async ({page}) => {
+            await page.setViewportSize({width, height: 900});
+            await page.goto('/');
             await opener(page).click();
             await expect(page.getByTestId('evidence-details')).toBeVisible();
-            return page.locator('[data-testid^="field-unverified-"]').evaluateAll((rows) => rows.map((row) => {
+            const rows = await page.locator('[data-testid^="field-unverified-"]').evaluateAll((found) => found.map((row) => {
                 const box = row.getBoundingClientRect();
                 const badge = (row.querySelector('[class*="badge"]') as HTMLElement).getBoundingClientRect();
-                return {
-                    link: row.querySelector('.correction-action') !== null,
-                    height: box.height,
-                    above: badge.top - box.top,
-                    below: box.bottom - badge.bottom,
-                };
+                return {height: box.height, above: badge.top - box.top, below: box.bottom - badge.bottom};
             }));
-        };
-        await login(page);
-        await page.goto('/');
-        const signedIn = await measure();
-        expect(signedIn.length).toBeGreaterThan(0);
-        expect(signedIn.every((row) => row.link)).toBe(true);
+            expect(rows.length).toBeGreaterThan(0);
+            for (const row of rows) {
+                // Even, clear of both dividers, and not padded out to a touch
+                // target that a row without a control does not need.
+                expect(Math.abs(row.above - row.below)).toBeLessThan(3);
+                expect(Math.min(row.above, row.below)).toBeGreaterThanOrEqual(6);
+                expect(row.height).toBeLessThan(44);
+            }
+        });
+    }
 
-        await page.context().clearCookies();
+    // The first badge sits as close under what introduces the rows as it did
+    // before each row got its own padding.
+    for (const [company, introduction] of [
+        [COMPANY, '[data-testid="field-evidence"] h4'],
+        ['E2E Gamma Works', '[data-testid="evidence-empty"]'],
+    ]) {
+        test(`the first evidence row of ${company} adds no gap below its introduction (issue #574)`, async ({page}) => {
+            await page.setViewportSize({width: 1280, height: 900});
+            await page.goto('/');
+            await page.locator(`article[aria-label="View company: ${company}"]`).locator('visible=true').first().click();
+            await expect(page.getByTestId('evidence-details')).toBeVisible();
+            const gap = await page.evaluate((selector) => {
+                const above = document.querySelector(selector)!.getBoundingClientRect();
+                const badge = document.querySelector('.evidence-row [class*="badge"]')!.getBoundingClientRect();
+                return badge.top - above.bottom;
+            }, introduction);
+            expect(gap).toBeGreaterThanOrEqual(6);
+            expect(gap).toBeLessThan(14);
+        });
+    }
+
+    // Sign out (or in) from a second tab and wait for the first to hear it.
+    async function changeAccountElsewhere(page: Page, other: Page, change: () => Promise<void>) {
+        const heard = page.waitForResponse((response) => response.url().includes('/api/account/whoami/'));
+        await change();
+        await heard;
+        await page.bringToFront();
+    }
+
+    const signOutElsewhere = (other: Page) => async () => {
+        await other.goto('/');
+        await other.locator('form[data-nav-logout-form]').first()
+            .evaluate((form: HTMLFormElement) => form.requestSubmit());
+    };
+
+    for (const [width, testId] of [[1280, 'suggest-company-btn'], [375, 'suggest-company-footer-btn']] as const) {
+        test(`focus on ${testId} moves to the results when a sign-out elsewhere removes it, at ${width}px (issue #574)`, async ({page, context}) => {
+            await page.setViewportSize({width, height: 812});
+            await login(page);
+            await page.goto('/');
+            await page.getByTestId(testId).focus();
+            await expect(page.getByTestId(testId)).toBeFocused();
+
+            const other = await context.newPage();
+            await changeAccountElsewhere(page, other, signOutElsewhere(other));
+
+            await expect(page.getByTestId(testId)).toHaveCount(0);
+            await expect(page.getByTestId('organization-results-region')).toBeFocused();
+            await page.keyboard.press('Tab');
+            await expect(page.locator('#organization-search')).toBeFocused();
+        });
+    }
+
+    test('a sign-out elsewhere signs out a page whose account was never confirmed (issue #574)', async ({page, context}) => {
+        await page.setViewportSize({width: 1280, height: 900});
+        await login(page);
+        await page.route('**/api/account/whoami/', (route) => route.abort());
+        const failed = page.waitForEvent('requestfailed', (request) => request.url().includes('/api/account/whoami/'));
         await page.goto('/');
-        const signedOut = await measure();
-        expect(signedOut.length).toBe(signedIn.length);
-        for (const row of signedOut) {
-            expect(row.link).toBe(false);
-            expect(Math.abs(row.height - signedIn[0].height)).toBeLessThan(1.5);
-            // The badge sits in the middle of the row: the divider is never on it.
-            expect(Math.abs(row.above - row.below)).toBeLessThan(3);
-            expect(row.above).toBeGreaterThan(12);
-        }
+        await failed;
+        await expect(page.getByTestId('suggest-company-btn')).toBeVisible();
+
+        const other = await context.newPage();
+        const unheard = page.waitForEvent('requestfailed', (request) => request.url().includes('/api/account/whoami/'));
+        await signOutElsewhere(other)();
+        await unheard;
+        await expect(page.getByTestId('suggest-company-btn')).toHaveCount(0);
+
+        await page.unroute('**/api/account/whoami/');
+        await changeAccountElsewhere(page, other, () => login(other));
+        await expect(page.getByTestId('suggest-company-btn')).toBeVisible();
     });
 
     // Each evidence row, in document order, across both groups: where it and its

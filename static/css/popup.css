@@ -4384,12 +4384,6 @@ body.assistant-open .app-content .table-responsive {
     column-gap: .75rem;
     row-gap: 0;
     min-inline-size: 0;
-    /* One touch-target tall, content centred: a row that has no
-       "Suggest a correction" link (signed out) keeps the height and the even
-       spacing it has with one. The row's own padding is its only vertical
-       spacing. */
-    min-block-size: 44px;
-    align-content: center;
 }
 
 .evidence-row-value > :first-child {
@@ -5680,14 +5674,6 @@ span.priority-chip-button { cursor: default; }
 
     .company-view .row > .offset-5 {
         margin-left: 0;
-    }
-
-    /* Stacked, the value starts right under its label. The touch-target height
-       belongs to side-by-side rows: here it only pushes a lone "Unknown" badge
-       away from its label. The link keeps its own 44px. */
-    .company-view .evidence-row-value {
-        min-block-size: 0;
-        align-content: flex-start;
     }
 
     .company-view .row > .text-end {

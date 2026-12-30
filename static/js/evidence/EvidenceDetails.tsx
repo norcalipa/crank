@@ -117,7 +117,7 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
             )}
             {fields.length > 0 && (
                 <div className="mt-2 evidence-group" data-testid="field-evidence">
-                    <h4 className="h6 fw-semibold mt-3 mb-2">Field evidence</h4>
+                    <h4 className="h6 fw-semibold mt-3 mb-0">Field evidence</h4>
                     {fields.map(field => {
                         const key = field.field_key;
                         const status: EvidenceStatusKey = field.status || (field.stale ? 'stale' : 'verified');
@@ -190,10 +190,11 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
                     })}
                 </div>
             )}
-            {/* Directly under the rows with evidence the two groups are one list:
-                no margin, so the divider between them sits like every other. */}
+            {/* No margin: each row's own padding spaces it, both under the empty
+                notice and under the rows with evidence, where the two groups are
+                one list and the divider between them sits like every other. */}
             {unverified.length > 0 && (
-                <div className={fields.length > 0 ? 'evidence-group' : 'mt-2 evidence-group'} data-testid="unverified-fields">
+                <div className="evidence-group" data-testid="unverified-fields">
                     {unverified.map(key => (
                         <div className="row align-items-baseline evidence-row" key={key}
                              data-testid={`field-unverified-${key}`}>

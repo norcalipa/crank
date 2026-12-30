@@ -329,7 +329,22 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
         this.startRevisionPolling();
     }
 
-    componentDidUpdate(_prevProps: unknown, prevState: OrganizationListState) {
+    // A "Suggest a company" button that holds focus and is about to be removed
+    // by an account change. Read before the commit: afterwards focus is on <body>.
+    getSnapshotBeforeUpdate(_prevProps: unknown, prevState: OrganizationListState): Element | null {
+        if (prevState.accountStatus === this.state.accountStatus
+            && prevState.accountDropped === this.state.accountDropped) {
+            return null;
+        }
+        // With the list mounted there is always a focused element (at least <body>).
+        const focused = document.activeElement as Element;
+        return focused.getAttribute('data-testid')?.startsWith('suggest-company') ? focused : null;
+    }
+
+    componentDidUpdate(_prevProps: unknown, prevState: OrganizationListState, focused?: Element | null) {
+        if (focused && !focused.isConnected) {
+            (this.resultsRef.current as HTMLDivElement).focus({preventScroll: true});
+        }
         // A loading view has no record yet: its id is the company the heading shows.
         // Going from "loading" to "no view" (Back before the record arrived) is a
         // change too, or the assistant keeps speaking for a company never shown.
@@ -877,6 +892,9 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
     // close already made (`closedAfterPurge`) and never reads the wipe as a
     // reader's "Clear context", even when the account was never known.
     handlePrivateStatePurged = () => {
+        // Signed out from here even if this page never observed an account:
+        // the mount value predates the purge. The next observed answer wins.
+        this.setState({accountDropped: true});
         this.closeAfterPurge();
     };
 
