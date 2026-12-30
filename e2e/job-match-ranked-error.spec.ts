@@ -1,7 +1,7 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 // A failed ranked read is an error with Retry, never "No matches" (issue #609).
-import {test, expect} from '@playwright/test';
+import {test, expect, Page} from '@playwright/test';
 
 const FIXTURE = '/e2e/fixtures/job-match-panel.html?state=ranked_unavailable';
 
@@ -13,9 +13,9 @@ for (const [name, width, height] of [['desktop', 1280, 800], ['mobile', 375, 800
         await expect(alert).toBeVisible();
         await expect(alert).toHaveAttribute('role', 'alert');
         await expect(alert).toContainText('Couldn’t load your matches');
-        await expect(alert).toContainText('Your saved requirements are unchanged.');
+        await expect(alert).toContainText('This doesn’t affect your saved requirements.');
         // Try again sits below the alert, not inside it.
-        const retry = page.getByRole('button', {name: 'Retry loading matches'});
+        const retry = page.getByRole('button', {name: 'Try again'});
         await expect(retry).toBeVisible();
         await expect(alert.getByRole('button')).toHaveCount(0);
         await expect(page.getByTestId('job-match-refresh')).toBeEnabled();
@@ -27,7 +27,7 @@ for (const [name, width, height] of [['desktop', 1280, 800], ['mobile', 375, 800
 test('Try again is a padded 44px target that fills the width on mobile only', async ({page, browserName}) => {
     await page.setViewportSize({width: 1280, height: 800});
     await page.goto(FIXTURE);
-    const retry = page.getByRole('button', {name: 'Retry loading matches'});
+    const retry = page.getByRole('button', {name: 'Try again'});
     await expect(retry).toBeVisible();
     const style = await retry.evaluate((el) => {
         const cs = getComputedStyle(el);
@@ -55,10 +55,12 @@ test('Try again is a padded 44px target that fills the width on mobile only', as
     await expect(body).not.toContainText('Something went wrong');
 });
 
-test('the loading header button uses the inline spinner size and colour, stays disabled, and the header is 61px', async ({page}) => {
+test('the loading header button uses the inline spinner size and colour, stays inert, and the header is 61px', async ({page}) => {
     await page.goto('/e2e/fixtures/job-match-panel.html?state=loading');
     const refresh = page.getByTestId('job-match-refresh');
-    await expect(refresh).toBeDisabled();
+    await expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    // Not `disabled`: that would drop keyboard focus to <body>.
+    await expect(refresh).not.toHaveAttribute('disabled');
     await expect(refresh).toHaveAttribute('aria-busy', 'true');
     await expect(refresh).toHaveCSS('opacity', '1');
     await expect(refresh).toHaveCSS('cursor', 'default');
@@ -71,3 +73,76 @@ test('the loading header button uses the inline spinner size and colour, stays d
     const header = await page.locator('.card-header').first().boundingBox();
     expect(Math.round(header!.height)).toBe(61);
 });
+
+// Holds every read until `release()`, so the loading state can be observed.
+async function holdReads(page: Page): Promise<() => Promise<void>> {
+    await page.evaluate(() => {
+        const original = window.fetch;
+        const gate = new Promise<void>((resolve) => { (window as any).releaseReads = resolve; });
+        window.fetch = (input, init) => gate.then(() => original(input, init));
+    });
+    return () => page.evaluate(() => (window as any).releaseReads());
+}
+
+// Real browsers move focus to <body> when the focused control is disabled or
+// removed; jsdom does not, so these two are only proven here.
+test('the header refresh button keeps keyboard focus while a failing retry loads and after it', async ({page}) => {
+    await page.goto(FIXTURE);
+    await expect(page.getByTestId('job-match-error')).toBeVisible();
+    const release = await holdReads(page);
+    const refresh = page.getByTestId('job-match-refresh');
+    await refresh.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('job-match-loading')).toBeVisible();
+    await expect(refresh).toBeFocused();
+    // A second press while loading sends nothing and keeps the loading state.
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('job-match-loading')).toBeVisible();
+    await release();
+    await expect(page.getByTestId('job-match-error')).toBeVisible();
+    await expect(refresh).toBeFocused();
+    // The same DOM button is reused, so nothing of the loading state may stay.
+    await expect(refresh).not.toHaveAttribute('aria-disabled');
+    await expect(refresh).not.toHaveAttribute('aria-busy');
+    await expect(refresh).not.toHaveClass(/job-match-refresh-loading/);
+    await expect(refresh).toHaveCSS('opacity', '1');
+});
+
+test('Try again pressed by keyboard leaves focus on the panel heading when the retry fails', async ({page}) => {
+    await page.goto(FIXTURE);
+    const retry = page.getByRole('button', {name: 'Try again'});
+    await expect(retry).toBeVisible();
+    const release = await holdReads(page);
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('job-match-loading')).toBeVisible();
+    await release();
+    await expect(page.getByTestId('job-match-error')).toBeVisible();
+    await expect(page.getByRole('heading', {name: 'Your Job Matches'})).toBeFocused();
+});
+
+test('the loading header button stays unfilled under hover and keyboard focus', async ({page}) => {
+    await page.goto('/e2e/fixtures/job-match-panel.html?state=loading');
+    const refresh = page.getByTestId('job-match-refresh');
+    await refresh.hover();
+    await expect(refresh).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.mouse.move(0, 0);
+    await page.keyboard.press('Tab');
+    await refresh.focus();
+    await expect(refresh).toBeFocused();
+    await expect(refresh).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(refresh).not.toHaveCSS('box-shadow', 'none');
+});
+
+for (const status of ['source_disabled', 'crawl_stale']) {
+    test(`${status}: a failed ranked read is said above the status text`, async ({page}) => {
+        await page.goto(`${FIXTURE}&status=${status}`);
+        const notice = page.getByTestId('refresh-failed-notice');
+        const empty = page.getByTestId(`empty-state-${status}`);
+        await expect(notice).toContainText('Couldn’t refresh.');
+        await expect(empty).toBeVisible();
+        expect((await notice.boundingBox())!.y).toBeLessThan((await empty.boundingBox())!.y);
+        await expect(page.getByTestId('job-match-error')).toHaveCount(0);
+        await expect(page.getByTestId('refresh-failed-retry')).toHaveAccessibleName('Try again');
+    });
+}

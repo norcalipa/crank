@@ -319,7 +319,8 @@ function sessionExpired(res: Response, signInUrl: string): boolean {
 const LOAD_FAILED_MESSAGE = 'We couldn’t load your job matches. Please try again.';
 const REFRESH_FAILED_MESSAGE = 'We couldn’t refresh your job matches.';
 // Statuses that explain themselves without the ranked list: a failed ranked
-// read there still shows the status empty state (issue #609). Any other or
+// read there keeps the status empty state, under the refresh-failed notice
+// because companies can be listed in any of them (issue #609). Any other or
 // unknown state needs the list, so a failed ranked read is an error.
 const PREREQUISITE_STATES = new Set([
     'no_source', 'source_disabled', 'crawl_running', 'crawl_failed',
@@ -1275,7 +1276,10 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             const [statusRes, matchRes, rankedRes] = await Promise.all([
                 fetch('/api/job-matches/status/', {signal: request.signal}),
                 fetch('/api/job-matches/?page=1&page_size=1', {signal: request.signal}),
-                fetch('/api/job-matches/ranked/?limit=10', {signal: request.signal}),
+                // A dropped ranked read is a failed one, not a failed load:
+                // the status still decides what the panel says (#609).
+                fetch('/api/job-matches/ranked/?limit=10', {signal: request.signal})
+                    .catch(() => ({ok: false}) as Response),
             ]);
             if ([statusRes, matchRes, rankedRes].some((res) => sessionExpired(res, signInUrl))) {
                 throw new SessionExpiredError();
@@ -1400,7 +1404,9 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             hasResultsRef.current = true;
             setLastLoadedAt(new Date().toISOString());
             setRefreshRunning(false);
-            setRefreshFailed(false);
+            // Only a prerequisite state gets here without a ranked answer: the
+            // status is shown, and the notice says the list could not be read.
+            setRefreshFailed(rankedData === null);
             setReadNote(changed ? 'Showing updated results.' : quiet ? 'Finished checking your job matches.' : '');
             setSettled((n) => n + 1);
             setPhase('ready');
@@ -1803,8 +1809,10 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                 <div className="card-header d-flex justify-content-between align-items-center">
                     <h2 id="job-match-panel-title" className="job-match-panel-title mb-0" tabIndex={-1}>Your Job Matches</h2>
                     {/* Kept in every state so the header never changes height;
-                        disabled while the first read is in flight. */}
-                    <button type="button" className="btn btn-sm btn-outline-light job-match-refresh-loading" disabled aria-busy="true"
+                        inert while the first read is in flight, but not
+                        `disabled`, which would drop focus to <body>. */}
+                    <button type="button" className="btn btn-sm btn-outline-light job-match-refresh-loading"
+                            aria-disabled="true" aria-busy="true"
                             aria-label="Refresh match status" title="Refresh match status"
                             data-testid="job-match-refresh">
                         <Icon name="spinner" />
@@ -1848,11 +1856,11 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                         <Icon name="alert-triangle" size={20} className="job-match-error-icon" />
                         <div>
                             <h3 className="job-match-error-heading mb-1">Couldn’t load your matches</h3>
-                            <p className="job-match-error-body mb-0">Your saved requirements are unchanged.</p>
+                            <p className="job-match-error-body mb-0">This doesn’t affect your saved requirements.</p>
                         </div>
                     </div>
                     <button type="button" className="btn btn-sm btn-primary job-match-error-retry"
-                            onClick={fetchStatus} aria-label="Retry loading matches">
+                            onClick={reloadFromNotice}>
                         <Icon name="refresh-cw" />Try again
                     </button>
                 </div>

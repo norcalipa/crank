@@ -479,7 +479,7 @@ test.describe('navigation state (issue #479)', () => {
         await other.goto('/chat/');
         await logout(other);
         await expect(page.getByTestId('job-match-signed-out')).toBeVisible();
-        await expect(page.getByText('We couldn’t load your job matches')).toHaveCount(0);
+        await expect(page.getByTestId('job-match-error')).toHaveCount(0);
         await expect(page.getByRole('button', {name: /try again/i})).toHaveCount(0);
     });
 

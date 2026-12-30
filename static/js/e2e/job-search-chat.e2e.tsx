@@ -76,6 +76,18 @@ const PANEL_STATUS_PAYLOADS: Record<string, Record<string, unknown>> = {
         ),
         actions: ['explore_companies', 'suggest_company', 'help'],
     },
+    source_disabled: {
+        state: 'source_disabled',
+        title: 'Job sources are being set up',
+        message: 'Job sources exist but none are enabled yet. Check back later or suggest a company for evaluation.',
+        actions: ['suggest_company', 'help'],
+    },
+    crawl_stale: {
+        state: 'crawl_stale',
+        title: 'Job listings are stale',
+        message: 'All previous job listings have expired or been closed. A fresh crawl should restore listings soon.',
+        actions: ['retry', 'suggest_company', 'explore_companies'],
+    },
 };
 
 const PANEL_RANKED_JOBS = [
@@ -230,11 +242,13 @@ function stubPanelApis(stateKey: string): void {
         return;
     }
     if (stateKey === 'ranked_unavailable') {
-        // Status says no_matches and the list is empty, but the ranked read fails (issue #609).
+        // The list is empty and the ranked read fails (issue #609). The status
+        // is no_matches unless `&status=` names a prerequisite state.
+        const statusKey = new URLSearchParams(window.location.search).get('status') || 'no_matches';
         window.fetch = ((input: RequestInfo | URL): Promise<Response> => {
             const url = typeof input === 'string' ? input : input.toString();
             const status = url.includes('/api/job-matches/ranked/') ? 503 : 200;
-            const body = url.includes('/api/job-matches/status/') ? PANEL_STATUS_PAYLOADS.no_matches
+            const body = url.includes('/api/job-matches/status/') ? PANEL_STATUS_PAYLOADS[statusKey]
                 : url.includes('/api/job-matches/ranked/') ? {error: 'unavailable'}
                     : {count: 0, next: null, previous: null, results: []};
             return Promise.resolve(new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}}));

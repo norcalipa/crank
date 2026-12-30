@@ -140,12 +140,16 @@ describe('JobMatchPanel', () => {
             expect(loading.querySelectorAll('.job-match-skeleton-row').length).toBeGreaterThan(0);
         });
 
-        test('the header refresh button is present, disabled and busy while loading', () => {
+        test('the header refresh button is present, inert and busy while loading, but not disabled', () => {
             (global.fetch as jest.Mock).mockReturnValue(new Promise(() => {}));
             render(<JobMatchPanel/>);
             const refresh = screen.getByTestId('job-match-refresh');
-            expect(refresh).toBeDisabled();
+            // `disabled` would drop keyboard focus to <body> (the browser-tier spec proves it).
+            expect(refresh).toHaveAttribute('aria-disabled', 'true');
+            expect(refresh).not.toBeDisabled();
             expect(refresh).toHaveAttribute('aria-busy', 'true');
+            fireEvent.click(refresh);
+            expect(global.fetch).toHaveBeenCalledTimes(3);
             expect(refresh).toHaveAttribute('aria-label', 'Refresh match status');
             expect(refresh).toHaveAttribute('title', 'Refresh match status');
             expect(refresh.querySelector('svg')).toHaveAttribute('data-icon', 'spinner');
@@ -175,11 +179,13 @@ describe('JobMatchPanel', () => {
             render(<JobMatchPanel/>);
             const error = await screen.findByTestId('job-match-error');
             // Only the panel's own sentences are shown, never the browser's (issue #485).
-            expect(error).toHaveTextContent('Your saved requirements are unchanged.');
+            expect(error).toHaveTextContent('This doesn’t affect your saved requirements.');
             expect(error).not.toHaveTextContent('Something went wrong');
             expect(error.querySelector('.job-match-error-body')).not.toBeNull();
-            const retry = screen.getByRole('button', {name: 'Retry loading matches'});
+            const retry = screen.getByRole('button', {name: 'Try again'});
             expect(retry).toHaveClass('job-match-error-retry');
+            expect(retry).not.toHaveAttribute('aria-label');
+            expect(retry).toHaveTextContent('Try again');
             expect(retry.querySelector('svg')).not.toHaveClass('me-1');
             expect(error).not.toHaveTextContent('Network down');
         });
@@ -188,7 +194,7 @@ describe('JobMatchPanel', () => {
             (global.fetch as jest.Mock).mockRejectedValue(new TypeError('Failed to fetch'));
             render(<JobMatchPanel/>);
             const error = await screen.findByTestId('job-match-error');
-            expect(error).toHaveTextContent('Your saved requirements are unchanged.');
+            expect(error).toHaveTextContent('This doesn’t affect your saved requirements.');
             expect(error).not.toHaveTextContent('Failed to fetch');
         });
 
@@ -216,11 +222,11 @@ describe('JobMatchPanel', () => {
             const alert = await screen.findByTestId('job-match-error');
             expect(alert).toHaveAttribute('role', 'alert');
             expect(within(alert).getByRole('heading', {name: 'Couldn’t load your matches'})).toBeInTheDocument();
-            expect(alert).toHaveTextContent('Your saved requirements are unchanged.');
+            expect(alert).toHaveTextContent('This doesn’t affect your saved requirements.');
             const icon = alert.querySelector('svg');
             expect(icon).toHaveAttribute('aria-hidden', 'true');
             expect(icon).toHaveAttribute('width', '20');
-            const retry = screen.getByRole('button', {name: 'Retry loading matches'});
+            const retry = screen.getByRole('button', {name: 'Try again'});
             expect(alert).not.toContainElement(retry);
             expect(alert.nextElementSibling).toBe(retry);
         });
@@ -257,7 +263,7 @@ describe('JobMatchPanel', () => {
                 if (url.includes('/ranked/')) return Promise.resolve(jsonResponse(rankedPayload()));
                 return Promise.resolve(jsonResponse(matchPayload(3)));
             });
-            fireEvent.click(screen.getByLabelText('Retry loading matches'));
+            fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
             await waitFor(() => expect(screen.queryByTestId('job-match-error')).not.toBeInTheDocument());
         });
     });
@@ -465,7 +471,7 @@ describe('JobMatchPanel', () => {
 
         test('a failed ranked read is an error, not the count-only view (#609)', async () => {
             await renderPanel('ok', { count: 3, rankedStatus: 500 });
-            expect(screen.getByTestId('job-match-error')).toHaveTextContent('Your saved requirements are unchanged.');
+            expect(screen.getByTestId('job-match-error')).toHaveTextContent('This doesn’t affect your saved requirements.');
             expect(screen.getByTestId('job-match-panel')).not.toHaveTextContent('ready to review');
         });
 
@@ -474,15 +480,65 @@ describe('JobMatchPanel', () => {
                 await renderPanel(state, { rankedStatus });
                 const alert = screen.getByTestId('job-match-error');
                 expect(alert).toHaveAttribute('role', 'alert');
-                expect(screen.getByRole('button', {name: 'Retry loading matches'})).toBeInTheDocument();
+                expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
                 expect(screen.getByTestId('job-match-panel')).not.toHaveTextContent('No matches for your current requirements');
             },
         );
 
-        test('a failed ranked read in a prerequisite state keeps the status empty state', async () => {
-            await renderPanel('no_preferences', { rankedStatus: 503 });
-            expect(screen.queryByTestId('job-match-error')).toBeNull();
-            expect(screen.getByTestId('job-match-panel')).toHaveTextContent('Test title');
+        const prerequisiteStates = [
+            'no_source', 'source_disabled', 'crawl_running', 'crawl_failed', 'crawl_stale', 'crawl_empty', 'no_preferences',
+        ];
+        const failRankedRead = (state: string, ranked: () => Promise<Response>) => {
+            (global.fetch as jest.Mock).mockImplementation((url: string) => (url.includes('/ranked/')
+                ? ranked()
+                : Promise.resolve(jsonResponse(url.includes('/status/') ? statusPayload(state) : matchPayload(0, [])))));
+        };
+
+        describe.each([
+            ['answers 503', () => Promise.resolve(jsonResponse({}, 503))],
+            ['is dropped', () => Promise.reject(new TypeError('Failed to fetch'))],
+        ])('a ranked read that %s in a prerequisite state', (_how, ranked) => {
+            test.each(prerequisiteStates)('%s keeps the status text under the refresh-failed notice', async (state) => {
+                failRankedRead(state, ranked);
+                render(<JobMatchPanel/>);
+                const status = await screen.findByTestId(`empty-state-${state}`);
+                const notice = screen.getByTestId('refresh-failed-notice');
+                expect(notice).toHaveTextContent(/Couldn’t refresh\. Last checked /);
+                expect(notice.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+                expect(screen.queryByTestId('job-match-error')).toBeNull();
+            });
+        });
+
+        test.each(prerequisiteStates)('%s shows no notice when the ranked read succeeds', async (state) => {
+            await renderPanel(state);
+            expect(screen.getByTestId(`empty-state-${state}`)).toBeInTheDocument();
+            expect(screen.queryByTestId('refresh-failed-notice')).toBeNull();
+        });
+
+        test('the notice’s Try again reads again: it stays while the read fails and the list replaces it', async () => {
+            await renderPanel('source_disabled', { rankedStatus: 503 });
+            const mock = global.fetch as jest.Mock;
+            const before = mock.mock.calls.length;
+            await act(async () => { fireEvent.click(screen.getByTestId('refresh-failed-retry')); });
+            expect(mock.mock.calls.length).toBe(before + 3);
+            expect(screen.getByTestId('refresh-failed-notice')).toBeInTheDocument();
+            expect(screen.getByTestId('read-announcement')).toHaveTextContent('Couldn’t refresh your job matches again.');
+            const impl = mock.getMockImplementation()!;
+            mock.mockImplementation((url: string) => (url.includes('/ranked/')
+                ? Promise.resolve(jsonResponse(rankedPayload([], [sampleOrgMatch])))
+                : impl(url)));
+            await act(async () => { fireEvent.click(screen.getByTestId('refresh-failed-retry')); });
+            expect(await screen.findByTestId('ranked-org-7')).toBeInTheDocument();
+            expect(screen.queryByTestId('refresh-failed-notice')).toBeNull();
+            expect(screen.getByRole('heading', {name: 'Your Job Matches'})).toHaveFocus();
+        });
+
+        test('focus follows the error card’s Try again to the panel heading', async () => {
+            await renderPanel('no_matches', { rankedStatus: 503 });
+            const retry = screen.getByRole('button', {name: 'Try again'});
+            retry.focus();
+            await act(async () => { fireEvent.click(retry); });
+            expect(screen.getByRole('heading', {name: 'Your Job Matches'})).toHaveFocus();
         });
 
         test('a rejected ranked fetch shows the error card', async () => {
@@ -498,14 +554,17 @@ describe('JobMatchPanel', () => {
             await renderPanel('no_matches', { rankedStatus: 503 });
             const mock = global.fetch as jest.Mock;
             const impl = mock.getMockImplementation()!;
-            const retry = screen.getByRole('button', {name: 'Retry loading matches'});
-            // Second failure: same card.
+            const retry = screen.getByRole('button', {name: 'Try again'});
+            // Second failure: same card, after a new ranked read.
+            const rankedReads = () => mock.mock.calls.filter(([url]) => String(url).includes('/ranked/')).length;
+            const before = rankedReads();
             await act(async () => { fireEvent.click(retry); });
+            expect(rankedReads()).toBe(before + 1);
             expect(await screen.findByTestId('job-match-error')).toBeInTheDocument();
             mock.mockImplementation((url: string) => (url.includes('/ranked/')
                 ? Promise.resolve(jsonResponse(rankedPayload([sampleJobMatch], [])))
                 : impl(url)));
-            await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Retry loading matches'})); });
+            await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Try again'})); });
             expect(await screen.findByTestId('ranked-job-42')).toBeInTheDocument();
             expect(screen.queryByTestId('job-match-error')).toBeNull();
         });
@@ -1785,7 +1844,7 @@ describe('JobMatchPanel navigation state (issue #479)', () => {
         const before = (global.fetch as jest.Mock).mock.calls.length;
         purgeAndHydrate({authenticated: false, username: null});
         expect(await screen.findByTestId('job-match-signed-out')).toBeInTheDocument();
-        expect(screen.queryByText(/couldn’t load your job matches/i)).not.toBeInTheDocument();
+        expect(screen.queryByTestId('job-match-error')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: /try again/i})).not.toBeInTheDocument();
         expect((global.fetch as jest.Mock).mock.calls.length).toBe(before);
     });
@@ -1978,7 +2037,7 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
         expect(await screen.findByTestId('job-match-error')).toBeInTheDocument();
         expect(screen.queryByTestId('refresh-failed-notice')).not.toBeInTheDocument();
         healthy();
-        fireEvent.click(screen.getByLabelText('Retry loading matches'));
+        fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
         expect(screen.getByTestId('job-match-loading')).toBeInTheDocument();
         await screen.findByTestId('ranked-job-42');
     });

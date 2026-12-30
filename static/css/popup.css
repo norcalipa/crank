@@ -1904,8 +1904,14 @@ body.app-nav-drawer-open {
 
 /* Header refresh button while the first read is in flight: same spinner size
    and colour as the inline "Loading your match status" spinner. Still
-   disabled (and aria-busy), but not faded so the spinner stays legible. */
-#job-match-panel .job-match-refresh-loading:disabled {
+   aria-disabled (and aria-busy), but not faded so the spinner stays legible. */
+#job-match-panel .job-match-refresh-loading[aria-disabled="true"] {
+    /* It can hold focus and be pointed at, so hover, focus and press must not
+       take Bootstrap's light fill behind the light spinner. */
+    --bs-btn-hover-bg: transparent;
+    --bs-btn-active-bg: transparent;
+    --bs-btn-hover-border-color: rgba(248, 249, 250, 0.35);
+    --bs-btn-active-border-color: rgba(248, 249, 250, 0.35);
     opacity: 1;
     cursor: default;
     border-color: rgba(248, 249, 250, 0.35);
