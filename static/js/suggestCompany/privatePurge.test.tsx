@@ -163,6 +163,48 @@ describe('suggest dialogs after an account change (issue #626)', () => {
         expect(posts).toHaveLength(2);
     });
 
+    const closes: Array<[string, () => void]> = [
+        ['Cancel', () => fireEvent.click(screen.getByRole('button', {name: 'Cancel'}))],
+        ['Escape', () => fireEvent.keyDown(document, {key: 'Escape'})],
+    ];
+
+    test.each(closes)('%s during a submit keeps the answer for the reopened dialog', async (_name, close) => {
+        open();
+        fillSuggestion();
+        await submit();
+        close();
+        expect(screen.queryByTestId('suggest-company-modal')).toBeNull();
+        await act(async () => posts[0].resolve(201));
+        open();
+        expect(screen.getByTestId('suggest-success')).toBeInTheDocument();
+    });
+
+    test.each(closes)('a submit cancelled with %s cannot be sent twice', async (_name, close) => {
+        open();
+        fillSuggestion();
+        await submit();
+        close();
+        open();
+        expectEmptySuggestion();
+        fillSuggestion();
+        await submit();
+        expect(posts).toHaveLength(1);
+        await act(async () => posts[0].resolve(201));
+        expect(screen.getByTestId('suggest-success')).toBeInTheDocument();
+    });
+
+    test.each(closes)('an account change after %s still discards the answer', async (_name, close) => {
+        open();
+        fillSuggestion();
+        await submit();
+        close();
+        purge();
+        await act(async () => posts[0].resolve(201));
+        open();
+        expectEmptySuggestion();
+        expect(screen.queryByTestId('suggest-success')).toBeNull();
+    });
+
     test('a late answer to a discarded correction shows nothing', async () => {
         open(correction);
         fireEvent.change(screen.getByTestId('correction-field'), {target: {value: 'rto_policy'}});
@@ -180,13 +222,17 @@ describe('suggest dialogs after an account change (issue #626)', () => {
     });
 
     test.each([['Suggest', {source: 'rankings' as const}], ['correction', correction]])(
-        'focus leaves the closed %s dialog for the opener when it is still there', async (_name, context) => {
+        'focus leaves the closed %s dialog for the main content, not an opener about to go', async (_name, context) => {
             opener.focus();
+            const aimed = jest.spyOn(opener, 'focus');
             open(context);
             await flush();
             purge();
+            // Removed well after the close, as the assistant's cards are.
             await flush();
-            expect(opener).toHaveFocus();
+            opener.remove();
+            expect(aimed).not.toHaveBeenCalled();
+            expect(main).toHaveFocus();
         });
 
     test.each([['Suggest', {source: 'rankings' as const}], ['correction', correction]])(

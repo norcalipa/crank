@@ -90,14 +90,11 @@ describe('restoreDialogFocus', () => {
         expect(main).toHaveFocus();
     });
 
-    test('after an account change nothing moves until the page has rendered', () => {
-        restoreDialogFocus(opener, dialog, true);
-        expect(document.body).toHaveFocus();
-        nextFrame();
-        expect(document.body).toHaveFocus();
-        opener.remove();
-        nextFrame();
-        expect(main).toHaveFocus();
+    test('an opener is checked for CSS visibility too', () => {
+        const checkVisibility = jest.fn(() => true);
+        opener.checkVisibility = checkVisibility;
+        restoreDialogFocus(opener, dialog);
+        expect(checkVisibility).toHaveBeenCalledWith({visibilityProperty: true});
     });
 
     test('a reader who is elsewhere is never moved', () => {

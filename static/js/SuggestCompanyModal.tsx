@@ -14,7 +14,8 @@ interface SuggestCompanyModalProps {
     // are the caller's concern and are never sent to the API.
     context?: SuggestCompanyContext | null;
     // Changes on a sign-out or account switch (issue #626): every field and
-    // any submit still in flight is discarded.
+    // any submit still in flight is discarded. A close by the reader keeps
+    // that submit, so reopening shows its outcome.
     purgeCount?: number;
 }
 
@@ -64,8 +65,8 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
     // alone is not enough because two synchronous submit events in the same
     // tick both fire before React commits the state update.
     private submitInFlight = false;
-    // Bumped whenever the form is discarded, so a late answer to an earlier
-    // submit is ignored.
+    // Bumped on an account change, so a late answer to an earlier submit is
+    // ignored.
     private formGeneration = 0;
 
     componentDidMount() {
@@ -120,8 +121,10 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
     }
 
     // Restore focus to the trigger element on close (WAI-ARIA dialog pattern).
-    private restoreFocusToOpener = (afterRender = false) => {
-        restoreDialogFocus(this.openerRef, this.modalRef.current, afterRender);
+    // After an account change the opener is not aimed for: the change removes
+    // it, sometimes only after several frames (issue #626).
+    private restoreFocusToOpener = (purged = false) => {
+        restoreDialogFocus(purged ? null : this.openerRef, this.modalRef.current);
     };
 
     private discardForm = () => {
@@ -237,7 +240,8 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
         // retried by componentDidUpdate after the isolation is released
         // (issue #464).
         this.restoreFocusToOpener();
-        this.discardForm();
+        // Only the fields: a submit in flight keeps its guard and its answer.
+        this.setState(EMPTY_FORM);
         this.props.onClose();
     };
 

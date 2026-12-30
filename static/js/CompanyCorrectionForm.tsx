@@ -232,10 +232,13 @@ const CompanyCorrectionForm: React.FC<CompanyCorrectionFormProps> = ({context, o
                 }
                 return;
             }
-            const fallback = purged ? null : Array.from(document.querySelectorAll<HTMLElement>(
+            const fallback = Array.from(document.querySelectorAll<HTMLElement>(
                 `[data-organization-id="${organizationId}"]`
             )).find((element) => element.getBoundingClientRect().height > 0) ?? null;
-            restoreDialogFocus(opener && opener.isConnected ? opener : fallback, dialog, purged);
+            // An account change removes the opener, sometimes only after
+            // several frames, so it is not aimed for (issue #626).
+            const target = opener && opener.isConnected ? opener : fallback;
+            restoreDialogFocus(purged ? null : target, dialog);
         };
     }, [organizationId]);
 

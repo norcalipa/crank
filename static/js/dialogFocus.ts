@@ -8,16 +8,11 @@ const isShown = (element: HTMLElement): boolean => element.isConnected
 // Where focus goes when a blocking dialog closes (issues #574 and #626): the
 // opener if it is still there, else the main content. Focus held by the
 // dialog, or already dropped to <body>, moves; a reader who is anywhere else
-// stays put. Checked again on each of the next two frames, because an account
-// change or a Forward navigation can remove or hide the opener right after the
-// dialog closes, in another React root's later render (the assistant's cards
-// go after the first frame). `afterRender` waits for the second frame before
-// moving at all: on an account change the opener is often about to be removed,
-// and focusing it first would leave the page's own removal handling to choose
-// the place.
-export const restoreDialogFocus = (
-    opener: HTMLElement | null, dialog: HTMLElement | null, afterRender = false,
-): void => {
+// stays put. Checked again on each of the next two frames, because a
+// Forward navigation can remove or hide the opener right after the dialog
+// closes, in another React root's later render. An account change removes
+// openers later still, so callers pass none for it.
+export const restoreDialogFocus = (opener: HTMLElement | null, dialog: HTMLElement | null): void => {
     const target = opener === document.body ? null : opener;
     const settle = () => {
         const focused = document.activeElement;
@@ -30,9 +25,9 @@ export const restoreDialogFocus = (
         }
         document.getElementById('main-content')?.focus({preventScroll: true});
     };
-    if (!afterRender) settle();
+    settle();
     window.requestAnimationFrame(() => {
-        if (!afterRender) settle();
+        settle();
         window.requestAnimationFrame(settle);
     });
 };

@@ -72,6 +72,22 @@ async function mockResultCard(page: Page): Promise<void> {
     })));
 }
 
+/** A job-match row on the chat page. */
+async function mockJobMatchRow(page: Page): Promise<void> {
+    await page.route('**/api/job-matches/status/', (route) => route.fulfill({json: {state: 'ok'}}));
+    await page.route('**/api/job-matches/?**', (route) => route.fulfill({json: {count: 1, results: []}}));
+    await page.route('**/api/job-matches/ranked/**', (route) => route.fulfill({
+        json: {
+            job_matches: [{
+                listing_id: 501, title: 'Staff Engineer', employer_name: COMPANY, organization_id: 2,
+                organization_name: COMPANY, canonical_url: 'https://example.com/jobs/501', location_text: 'Remote (US)',
+                is_remote: true, score: 0.8, reasons: ['Remote-first'],
+            }],
+            organization_matches: [],
+        },
+    }));
+}
+
 test.describe('open forms and an account change in another tab (issue #626)', () => {
     test.beforeEach(() => {
         requireDjangoTier();
@@ -166,25 +182,35 @@ test.describe('open forms and an account change in another tab (issue #626)', ()
         await expect(page.getByTestId('suggest-success')).toHaveCount(0);
     });
 
-    // The card that opened the form goes with the conversation, and the
-    // account change closes the assistant: focus used to drop to <body>.
-    for (const size of [{width: 1440, height: 900}, {width: 375, height: 812}]) {
-        test(`${size.width}px: a correction form opened from the assistant closes and focus is kept`, async ({page, context}) => {
-            await page.setViewportSize(size);
-            await login(page);
-            await mockResultCard(page);
-            await page.goto('/');
-            await page.getByTestId('assistant-launcher').click();
-            await page.getByTestId('suggest-correction-org-2').first().click();
-            await page.getByTestId('correction-proposed-value').fill(SECRET);
+    // The card or row that opened the form goes with the previous account, a
+    // few frames after the form closes: focus used to drop to <body>.
+    const OPENERS = [
+        {name: 'an assistant card', path: '/', assistant: true, mock: mockResultCard},
+        {name: 'a job-match row', path: '/chat/', assistant: false, mock: mockJobMatchRow},
+    ];
+    for (const size of [{width: 1440, height: 900}, {width: 1024, height: 768}, {width: 375, height: 812}]) {
+        // At 375px the chat page's assistant sheet covers its rows.
+        for (const from of OPENERS.filter((opener) => size.width > 375 || opener.assistant)) {
+            test(`${size.width}px: a correction form opened from ${from.name} closes and focus is kept`, async ({page, context}) => {
+                await page.setViewportSize(size);
+                await login(page);
+                await from.mock(page);
+                await page.goto(from.path);
+                if (from.assistant) await page.getByTestId('assistant-launcher').click();
+                await page.getByTestId('suggest-correction-org-2').first().click();
+                await page.getByTestId('correction-proposed-value').fill(SECRET);
 
-            const other = await context.newPage();
-            await changeAccountElsewhere(page, () => signOut(other));
+                const other = await context.newPage();
+                await changeAccountElsewhere(page, () => signOut(other));
+                // A plain delay, not a retrying assertion: polling animation
+                // frames keeps Firefox drawing them and hides a lost focus.
+                await page.waitForTimeout(1000);
 
-            await expect(correctionModal(page)).toHaveCount(0);
-            await expect(page.getByTestId('assistant-panel')).toHaveCount(0);
-            await expect(page.locator('#main-content')).toBeFocused();
-        });
+                expect(await page.evaluate(() => document.activeElement?.id)).toBe('main-content');
+                await expect(correctionModal(page)).toHaveCount(0);
+                await expect(page.getByTestId('suggest-correction-org-2')).toHaveCount(0);
+            });
+        }
     }
 
     for (const size of SIZES) {
