@@ -134,15 +134,87 @@ test('the loading header button stays unfilled under hover and keyboard focus', 
     await expect(refresh).not.toHaveCSS('box-shadow', 'none');
 });
 
-for (const status of ['source_disabled', 'crawl_stale']) {
+for (const status of ['source_disabled', 'crawl_stale', 'no_preferences']) {
     test(`${status}: a failed ranked read is said above the status text`, async ({page}) => {
         await page.goto(`${FIXTURE}&status=${status}`);
         const notice = page.getByTestId('refresh-failed-notice');
         const empty = page.getByTestId(`empty-state-${status}`);
-        await expect(notice).toContainText('Couldn’t refresh.');
+        await expect(notice).toContainText('Couldn’t load your matches.');
+        // Nothing was ever read, so there is no refresh and no time to name.
+        await expect(notice).not.toContainText(/refresh|Last checked/i);
         await expect(empty).toBeVisible();
         expect((await notice.boundingBox())!.y).toBeLessThan((await empty.boundingBox())!.y);
         await expect(page.getByTestId('job-match-error')).toHaveCount(0);
         await expect(page.getByTestId('refresh-failed-retry')).toHaveAccessibleName('Try again');
+    });
+}
+
+// Focus stays where the reader is when a retry settles (#609). The editor and
+// composer sit beside the panel, as on /chat/; only a real browser types.
+async function openBeside(page: Page, status: string): Promise<void> {
+    await page.route('**/api/agent/**', (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const body = path === '/api/agent/preferences/' ? {
+            exists: false, revision: 1, schema_version: 1, preferences: {}, chips: [], unsupported_criteria: [],
+            fields: [{path: 'compensation.minimum_salary', label: 'Minimum base salary', type: 'int', value: 0,
+                set: false, supported: true, hard: false, hard_locked: false, editable: true}],
+        } : path === '/api/agent/assistant-status/' ? {state: 'ready', actions: [], checked_at: '2026-08-20T00:00:00Z'}
+            : path === '/api/agent/conversations/' ? {id: 1, active: true, created: null, modified: null,
+                messages: [], preferences_changed: false}
+                : {};
+        return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(body)});
+    });
+    await page.goto(`${FIXTURE}&status=${status}&beside=1`);
+    await page.getByRole('button', {name: 'Add priorities'}).click();
+}
+
+const RETRY_SOURCES = [['the error card', 'no_matches'], ['the refresh-failed notice', 'source_disabled']];
+const FIELDS = [
+    {what: 'the salary field', label: 'Minimum base salary', before: '150', after: '000'},
+    {what: 'the assistant composer', label: 'Message', before: 'remote ', after: 'only'},
+];
+
+for (const [source, status] of RETRY_SOURCES) {
+    for (const field of FIELDS) {
+        for (const recovers of [false, true]) {
+            const outcome = recovers ? 'succeeds' : 'fails';
+            test(`typing in ${field.what} goes on when a retry from ${source} ${outcome}`, async ({page}) => {
+                await openBeside(page, status);
+                const input = page.getByRole(field.label === 'Message' ? 'textbox' : 'spinbutton',
+                    {name: field.label, exact: true});
+                await expect(input).toBeEditable();
+                const retry = page.getByTestId('job-match-panel').getByRole('button', {name: 'Try again'});
+                await expect(retry).toBeVisible();
+                const release = await holdReads(page);
+                await retry.click();
+                await input.click();
+                await page.keyboard.type(field.before);
+                await page.evaluate((ok) => { (window as any).rankedRecovers = ok; }, recovers);
+                await release();
+                if (recovers) {
+                    await expect(page.getByTestId('ranked-org-7')).toBeVisible();
+                } else if (status === 'no_matches') {
+                    await expect(page.getByTestId('job-match-error')).toBeVisible();
+                } else {
+                    await expect(page.getByTestId('read-announcement'))
+                        .toHaveText('Couldn’t load your job matches again.');
+                }
+                await page.keyboard.type(field.after);
+                await expect(input).toHaveValue(field.before + field.after);
+                await expect(input).toBeFocused();
+            });
+        }
+    }
+    test(`Try again pressed by keyboard on ${source} ends on the heading when it succeeds`, async ({page}) => {
+        await page.goto(`${FIXTURE}&status=${status}`);
+        const retry = page.getByRole('button', {name: 'Try again'});
+        await expect(retry).toBeVisible();
+        const release = await holdReads(page);
+        await retry.focus();
+        await page.keyboard.press('Enter');
+        await page.evaluate(() => { (window as any).rankedRecovers = true; });
+        await release();
+        await expect(page.getByTestId('ranked-org-7')).toBeVisible();
+        await expect(page.getByRole('heading', {name: 'Your Job Matches'})).toBeFocused();
     });
 }

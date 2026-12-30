@@ -503,7 +503,7 @@ describe('JobMatchPanel', () => {
                 render(<JobMatchPanel/>);
                 const status = await screen.findByTestId(`empty-state-${state}`);
                 const notice = screen.getByTestId('refresh-failed-notice');
-                expect(notice).toHaveTextContent(/Couldn’t refresh\. Last checked /);
+                expect(notice).toHaveTextContent(/^Couldn’t load your matches\.\s*Try again$/);
                 expect(notice.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
                 expect(screen.queryByTestId('job-match-error')).toBeNull();
             });
@@ -522,7 +522,8 @@ describe('JobMatchPanel', () => {
             await act(async () => { fireEvent.click(screen.getByTestId('refresh-failed-retry')); });
             expect(mock.mock.calls.length).toBe(before + 3);
             expect(screen.getByTestId('refresh-failed-notice')).toBeInTheDocument();
-            expect(screen.getByTestId('read-announcement')).toHaveTextContent('Couldn’t refresh your job matches again.');
+            expect(screen.getByTestId('read-announcement')).toHaveTextContent('Couldn’t load your job matches again.');
+            expect(screen.getByTestId('refresh-failed-notice')).not.toHaveTextContent('Last checked');
             const impl = mock.getMockImplementation()!;
             mock.mockImplementation((url: string) => (url.includes('/ranked/')
                 ? Promise.resolve(jsonResponse(rankedPayload([], [sampleOrgMatch])))
@@ -539,6 +540,31 @@ describe('JobMatchPanel', () => {
             retry.focus();
             await act(async () => { fireEvent.click(retry); });
             expect(screen.getByRole('heading', {name: 'Your Job Matches'})).toHaveFocus();
+        });
+
+        // A retry never takes focus from a reader who has moved on while it ran.
+        test.each([
+            ['the error card', 'no_matches', 503], ['the error card', 'no_matches', 200],
+            ['the notice', 'source_disabled', 503], ['the notice', 'source_disabled', 200],
+        ])('focus stays in a field typed into while %s retries (%s, ranked %i)', async (_from, state, answer) => {
+            await renderPanel(state, { rankedStatus: 503 });
+            const mock = global.fetch as jest.Mock;
+            const impl = mock.getMockImplementation()!;
+            let release = () => {};
+            const gate = new Promise<void>((resolve) => { release = resolve; });
+            mock.mockImplementation((url: string) => gate.then(() => (url.includes('/ranked/') && answer === 200
+                ? jsonResponse(rankedPayload([], [sampleOrgMatch]))
+                : impl(url))));
+            const field = document.createElement('input');
+            document.body.appendChild(field);
+            const retry = screen.getByRole('button', {name: 'Try again'});
+            retry.focus();
+            fireEvent.click(retry);
+            field.focus();
+            await act(async () => { release(); });
+            await waitFor(() => expect(document.querySelector('[aria-busy]')).toBeNull());
+            expect(field).toHaveFocus();
+            field.remove();
         });
 
         test('a rejected ranked fetch shows the error card', async () => {
@@ -2710,6 +2736,59 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
             composer.remove();
         });
 
+        const changePriorities = () => act(() => {
+            setPrioritiesRevision(getWorkspaceSnapshot().prioritiesRevision === 7 ? 8 : 7);
+        });
+        const errorCard = async () => {
+            parts.ranked(() => jsonResponse({}, 503));
+            render(<JobMatchPanel/>);
+            return screen.findByRole('button', {name: 'Try again'});
+        };
+
+        test('the error card’s Try again that finds the session ended leaves focus on the heading', async () => {
+            const retry = await errorCard();
+            retry.focus();
+            parts.ranked(redirected);
+            fireEvent.click(retry);
+            expect(await screen.findByTestId('job-match-signed-out')).toHaveTextContent(ENDED);
+            await waitFor(() => expect(screen.getByRole('heading', {name: 'Your Job Matches'})).toHaveFocus());
+        });
+
+        test('a background read from the error card leaves a reader elsewhere where they are', async () => {
+            await errorCard();
+            const field = document.createElement('input');
+            document.body.appendChild(field);
+            field.focus();
+            parts.ranked(redirected);
+            changePriorities();
+            await screen.findByTestId('job-match-signed-out');
+            expect(field).toHaveFocus();
+            field.remove();
+        });
+
+        test.each(['the header refresh', 'the error card'])(
+            'focus that moved on from %s is not pulled back when the session has ended', async (from) => {
+                const field = document.createElement('input');
+                document.body.appendChild(field);
+                let control: HTMLElement;
+                if (from === 'the error card') {
+                    control = await errorCard();
+                } else {
+                    await showResults();
+                    control = screen.getByTestId('job-match-refresh');
+                }
+                let release = () => {};
+                const gate = new Promise<void>((resolve) => { release = resolve; });
+                parts.ranked(() => gate.then(() => redirected()));
+                control.focus();
+                fireEvent.click(control);
+                field.focus();
+                release();
+                await screen.findByTestId('job-match-signed-out');
+                expect(field).toHaveFocus();
+                field.remove();
+            });
+
         test('the ended wording is cleared when the panel is signed in again', async () => {
             const view = render(<JobMatchPanel/>);
             await screen.findByTestId('ranked-job-42');
@@ -2739,6 +2818,21 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
         });
 
         const purge = () => act(() => { document.dispatchEvent(new CustomEvent('crank:private-state-purged')); });
+
+        test('after a purge a list never read for the new account is one that could not be loaded', async () => {
+            await showResults();
+            status = () => jsonResponse(statusPayload('source_disabled'));
+            parts.ranked(() => jsonResponse({}, 503));
+            purge();
+            act(() => {
+                document.dispatchEvent(new CustomEvent('crank:auth-hydrated', {detail: {authenticated: true}}));
+            });
+            const notice = await screen.findByTestId('refresh-failed-notice');
+            expect(notice).toHaveTextContent(/^Couldn’t load your matches\.\s*Try again$/);
+            fireEvent.click(screen.getByTestId('refresh-failed-retry'));
+            await waitFor(() => expect(screen.getByTestId('read-announcement'))
+                .toHaveTextContent('Couldn’t load your job matches again.'));
+        });
         const hydrate = (detail: Record<string, unknown>) => act(() => {
             document.dispatchEvent(new CustomEvent('crank:auth-hydrated', {detail}));
         });

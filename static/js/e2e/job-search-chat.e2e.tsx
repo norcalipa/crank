@@ -9,6 +9,7 @@ import {createRoot} from 'react-dom/client';
 import JobSearchChat from '../JobSearchChat';
 import OrganizationList from '../OrganizationList';
 import JobMatchPanel from '../JobMatchPanel';
+import PrioritiesSection from '../priorities/PrioritiesSection';
 import '../suggestCompany/mount';
 
 // Job-match panel fixtures (issue #476): mount the real JobMatchPanel against
@@ -87,6 +88,14 @@ const PANEL_STATUS_PAYLOADS: Record<string, Record<string, unknown>> = {
         title: 'Job listings are stale',
         message: 'All previous job listings have expired or been closed. A fresh crawl should restore listings soon.',
         actions: ['retry', 'suggest_company', 'explore_companies'],
+    },
+    no_preferences: {
+        state: 'no_preferences',
+        title: "Tell us what you're looking for",
+        message: "There are active job listings, but you haven't shared your preferences yet. "
+            + 'Edit your priorities directly or chat with the assistant to set your criteria\u2014compensation, '
+            + 'location, culture, and more.',
+        actions: ['edit_priorities', 'chat', 'help'],
     },
 };
 
@@ -243,14 +252,21 @@ function stubPanelApis(stateKey: string): void {
     }
     if (stateKey === 'ranked_unavailable') {
         // The list is empty and the ranked read fails (issue #609). The status
-        // is no_matches unless `&status=` names a prerequisite state.
+        // is no_matches unless `&status=` names a prerequisite state. A spec
+        // sets `window.rankedRecovers` to let the next ranked read succeed, and
+        // routes the /api/agent/ calls of whatever it mounts beside the panel.
         const statusKey = new URLSearchParams(window.location.search).get('status') || 'no_matches';
-        window.fetch = ((input: RequestInfo | URL): Promise<Response> => {
+        const network = window.fetch.bind(window);
+        window.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
             const url = typeof input === 'string' ? input : input.toString();
-            const status = url.includes('/api/job-matches/ranked/') ? 503 : 200;
+            if (url.includes('/api/agent/')) return network(input, init);
+            const ranked = url.includes('/api/job-matches/ranked/');
+            const recovered = !!(window as {rankedRecovers?: boolean}).rankedRecovers;
+            const status = ranked && !recovered ? 503 : 200;
             const body = url.includes('/api/job-matches/status/') ? PANEL_STATUS_PAYLOADS[statusKey]
-                : url.includes('/api/job-matches/ranked/') ? {error: 'unavailable'}
-                    : {count: 0, next: null, previous: null, results: []};
+                : !ranked ? {count: 0, next: null, previous: null, results: []}
+                    : recovered ? {job_matches: [], organization_matches: PANEL_RANKED_ORGS}
+                        : {error: 'unavailable'};
             return Promise.resolve(new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}}));
         }) as typeof fetch;
         return;
@@ -332,5 +348,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const stateKey = new URLSearchParams(window.location.search).get('state') || 'no_matches';
         stubPanelApis(stateKey);
         createRoot(panelContainer).render(<JobMatchPanel />);
+        // `&beside=1`: the priorities editor and the composer next to the
+        // panel, as on /chat/, to type in while a panel read is out (#609).
+        if (new URLSearchParams(window.location.search).get('beside')) {
+            const beside = (node: React.ReactElement) => {
+                const host = document.createElement('div');
+                panelContainer.parentElement!.appendChild(host);
+                createRoot(host).render(node);
+            };
+            beside(<PrioritiesSection variant="main" authenticated={true} />);
+            beside(<div id="job-search-chat"><JobSearchChat /></div>);
+        }
     }
 });
