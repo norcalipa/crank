@@ -129,13 +129,17 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
     }
 
     // Restore focus to the trigger element on close (WAI-ARIA dialog pattern).
-    // If the opener is no longer in the document, defensively blur the active
-    // element so focus never lingers on a now-hidden node.
+    // An account change can remove the opener while the dialog is open (issue
+    // #574): focus held by the dialog, or already dropped to <body>, then goes
+    // to the main content. Focus anywhere else stays put.
     private restoreFocusToOpener = () => {
         if (this.openerRef && this.openerRef.isConnected) {
             this.openerRef.focus();
-        } else if (document.activeElement instanceof HTMLElement) {
-            document.activeElement.blur();
+            return;
+        }
+        const focused = document.activeElement;
+        if (focused === document.body || this.modalRef.current?.contains(focused)) {
+            document.getElementById('main-content')?.focus({preventScroll: true});
         }
     };
 

@@ -399,6 +399,51 @@ describe('SuggestCompanyModal', () => {
             document.body.removeChild(opener);
         });
 
+        // Issue #574: an account change can remove the opener while the dialog is open.
+        test.each([
+            ['Escape', () => fireEvent.keyDown(document, {key: 'Escape'})],
+            ['Cancel', () => fireEvent.click(screen.getByRole('button', {name: 'Cancel'}))],
+            ['the parent', null],
+        ])('a close by %s focuses the main content when the opener is gone', (_how, close) => {
+            const main = document.createElement('main');
+            main.id = 'main-content';
+            main.tabIndex = -1;
+            const opener = document.createElement('button');
+            main.appendChild(opener);
+            document.body.appendChild(main);
+            opener.focus();
+
+            const { rerender } = render(<SuggestCompanyModal visible={false} onClose={jest.fn()} />);
+            rerender(<SuggestCompanyModal visible={true} onClose={jest.fn()} />);
+            opener.remove();
+            close?.();
+            rerender(<SuggestCompanyModal visible={false} onClose={jest.fn()} />);
+
+            expect(main).toHaveFocus();
+            main.remove();
+        });
+
+        test('a close leaves focus that has left the dialog where it is, when the opener is gone', () => {
+            const main = document.createElement('main');
+            main.id = 'main-content';
+            main.tabIndex = -1;
+            const opener = document.createElement('button');
+            const elsewhere = document.createElement('button');
+            document.body.append(main, opener, elsewhere);
+            opener.focus();
+
+            const { rerender } = render(<SuggestCompanyModal visible={false} onClose={jest.fn()} />);
+            rerender(<SuggestCompanyModal visible={true} onClose={jest.fn()} />);
+            opener.remove();
+            elsewhere.focus();
+            fireEvent.keyDown(document, {key: 'Escape'});
+            rerender(<SuggestCompanyModal visible={false} onClose={jest.fn()} />);
+
+            expect(elsewhere).toHaveFocus();
+            main.remove();
+            elsewhere.remove();
+        });
+
         test('Tab from the last focusable element wraps to the first', () => {
             render(<SuggestCompanyModal visible={true} onClose={jest.fn()} />);
 

@@ -4435,6 +4435,23 @@ describe('OrganizationList', () => {
             expect(screen.getByTestId('organization-results-region')).toHaveFocus();
         });
 
+        // The two account changes that move only one of the fields the focus handoff compares.
+        test.each([
+            ['on a page never observed', {unobserved: true}, () => purge()],
+            ['answered signed out in the same commit', {authenticated: true, username: 'ann'}, () => act(() => {
+                purge();
+                hydrate({authenticated: false});
+            })],
+        ])('focus moves to the results when a purge %s removes the button', (_case, first, change) => {
+            uninstall = installWorkspacePersistence();
+            hydrate(first);
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            screen.getByTestId('suggest-company-btn').focus();
+            change();
+            expect(screen.queryByTestId('suggest-company-btn')).not.toBeInTheDocument();
+            expect(screen.getByTestId('organization-results-region')).toHaveFocus();
+        });
+
         test('a purge leaves focus alone on a control that stays, and on <body>', () => {
             uninstall = installWorkspacePersistence();
             hydrate({authenticated: true, username: 'ann'});

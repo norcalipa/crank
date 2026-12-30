@@ -320,6 +320,33 @@ test.describe('company view (issue #486b)', () => {
         });
     }
 
+    for (const {width, height, testId} of [
+        {width: 1280, height: 900, testId: 'suggest-company-btn'},
+        {width: 375, height: 812, testId: 'suggest-company-footer-btn'},
+    ]) {
+        for (const close of ['Escape', 'Cancel']) {
+            test(`closing the dialog with ${close} after a sign-out elsewhere removed its ${testId} focuses the main content, at ${width}px (issue #574)`, async ({page, context}) => {
+                await page.setViewportSize({width, height});
+                await login(page);
+                await page.goto('/');
+                const other = await context.newPage();
+                await other.goto('/');
+                await page.bringToFront();
+                await page.getByTestId(testId).focus();
+                await page.keyboard.press('Enter');
+                await expect(page.getByTestId('suggest-close-btn')).toBeFocused();
+
+                await changeAccountElsewhere(page, other, signOutElsewhere(other));
+                await expect(page.getByTestId(testId)).toHaveCount(0);
+
+                if (close === 'Escape') await page.keyboard.press('Escape');
+                else await page.getByTestId('suggest-company-modal').getByRole('button', {name: 'Cancel'}).click();
+                await expect(page.getByTestId('suggest-company-modal')).toHaveCount(0);
+                await expect(page.locator('#main-content')).toBeFocused();
+            });
+        }
+    }
+
     test('a sign-out elsewhere signs out a page whose account was never confirmed (issue #574)', async ({page, context}) => {
         await page.setViewportSize({width: 1280, height: 900});
         await login(page);
