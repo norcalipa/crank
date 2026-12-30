@@ -318,6 +318,14 @@ function sessionExpired(res: Response, signInUrl: string): boolean {
  */
 const LOAD_FAILED_MESSAGE = 'We couldn’t load your job matches. Please try again.';
 const REFRESH_FAILED_MESSAGE = 'We couldn’t refresh your job matches.';
+// Statuses that explain themselves without the ranked list: a failed ranked
+// read there keeps the status empty state, under the refresh-failed notice
+// because companies can be listed in any of them (issue #609). Any other or
+// unknown state needs the list, so a failed ranked read is an error.
+const PREREQUISITE_STATES = new Set([
+    'no_source', 'source_disabled', 'crawl_running', 'crawl_failed',
+    'crawl_stale', 'crawl_empty', 'no_preferences',
+]);
 
 async function parseJson<T>(res: Response): Promise<T> {
     try {
@@ -958,7 +966,7 @@ const STALE_FOLDED_SENTENCE = 'The results below were computed before your lates
  * flag is not folded under a failed refresh (its sentence gives the age). */
 function NoticeStack({emptyState, failed, stale, pending, running, onReload}: {
     emptyState: EmptyStatePayload;
-    failed: {since: string | null; lastChecked: string; countOnly: boolean} | null;
+    failed: {since: string | null; lastChecked: string | null; countOnly: boolean} | null;
     stale: boolean;
     pending: boolean;
     running: boolean;
@@ -973,10 +981,14 @@ function NoticeStack({emptyState, failed, stale, pending, running, onReload}: {
         return (
             <NoticeBox tone="warning" testid="refresh-failed-notice" icon="alert-triangle" folded={folded}
                        button={<ReloadButton label="Try again" testid="refresh-failed-retry" running={running} onReload={onReload} />}>
-                <strong>Couldn’t refresh.</strong>{' '}
-                {failed.since
-                    ? (failed.countOnly ? `This count is from ${failed.since}.` : `Showing results from ${failed.since}.`)
-                    : `Last checked ${failed.lastChecked}.`}
+                {failed.lastChecked === null ? <strong>Couldn’t load your matches.</strong> : (
+                    <>
+                        <strong>Couldn’t refresh.</strong>{' '}
+                        {failed.since
+                            ? (failed.countOnly ? `This count is from ${failed.since}.` : `Showing results from ${failed.since}.`)
+                            : `Last checked ${failed.lastChecked}.`}
+                    </>
+                )}
             </NoticeBox>
         );
     }
@@ -1127,7 +1139,6 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
     const [emptyState, setEmptyState] = React.useState<EmptyStatePayload | null>(null);
     const [matchCount, setMatchCount] = React.useState<number>(0);
     const [rankedMatches, setRankedMatches] = React.useState<RankedMatchesPayload | null>(null);
-    const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
     // Revision block of the persisted result list (/api/job-matches/), which is
     // the only surface that can flag a stale result (the ranked endpoint is
     // recomputed live and is never stale).
@@ -1209,7 +1220,9 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
     // One visually hidden status line: what the client knows (a read started,
     // a read ended). A first failure is announced by the failed notice itself.
     const [readNote, setReadNote] = React.useState('');
+    // When the ranked list was last read: null until a ranked read succeeds.
     const [lastLoadedAt, setLastLoadedAt] = React.useState<string | null>(null);
+    const listReadRef = React.useRef(false);
     // Bumped whenever a read settles, so focus can be put back (below).
     const [settled, setSettled] = React.useState(0);
     // The session ended under a read (a redirect or a 401): the signed-out card
@@ -1239,6 +1252,7 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
         setRefreshRunning(false);
         setReadNote('');
         setLastLoadedAt(null);
+        listReadRef.current = false;
         setEmptyState(null);
         setMatchCount(0);
         setRankedMatches(null);
@@ -1252,7 +1266,7 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
         const request = guardRef.current.begin();
         // Focus on a panel control when the read starts: if the session ends
         // under it, focus is put on the heading rather than dropped to <body>.
-        const fromPanel = quiet && !!document.activeElement?.closest('[data-testid="job-match-panel"]');
+        const fromPanel = !!document.activeElement?.closest('[data-testid="job-match-panel"]');
         if (!quiet) {
             setPhase('loading');
         } else {
@@ -1265,12 +1279,14 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             anchorRef.current = captureAnchor();
         }
         setKeptNote(null);
-        setErrorMsg(null);
         const readAll = async () => {
             const [statusRes, matchRes, rankedRes] = await Promise.all([
                 fetch('/api/job-matches/status/', {signal: request.signal}),
                 fetch('/api/job-matches/?page=1&page_size=1', {signal: request.signal}),
-                fetch('/api/job-matches/ranked/?limit=10', {signal: request.signal}),
+                // A dropped ranked read is a failed one, not a failed load:
+                // the status still decides what the panel says (#609).
+                fetch('/api/job-matches/ranked/?limit=10', {signal: request.signal})
+                    .catch(() => ({ok: false}) as Response),
             ]);
             if ([statusRes, matchRes, rankedRes].some((res) => sessionExpired(res, signInUrl))) {
                 throw new SessionExpiredError();
@@ -1289,6 +1305,11 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                 throw new Error(LOAD_FAILED_MESSAGE);
             }
             const statusData: EmptyStatePayload = await parseJson(statusRes);
+            // A failed ranked read says nothing about whether matches exist:
+            // never present it as "No matches" or a count-only view (#609).
+            if (!rankedRes.ok && !PREREQUISITE_STATES.has(statusData.state)) {
+                throw new Error(LOAD_FAILED_MESSAGE);
+            }
             let matchData: {count?: number; results?: RankedJobMatch[]} | null = null;
             if (matchRes.ok) {
                 matchData = await parseJson<{count?: number; results?: RankedJobMatch[]}>(matchRes);
@@ -1388,9 +1409,14 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                 setWorkspaceContext(reported);
             }
             hasResultsRef.current = true;
-            setLastLoadedAt(new Date().toISOString());
+            if (rankedData !== null) {
+                setLastLoadedAt(new Date().toISOString());
+                listReadRef.current = true;
+            }
             setRefreshRunning(false);
-            setRefreshFailed(false);
+            // Only a prerequisite state gets here without a ranked answer: the
+            // status is shown, and the notice says the list could not be read.
+            setRefreshFailed(rankedData === null);
             setReadNote(changed ? 'Showing updated results.' : quiet ? 'Finished checking your job matches.' : '');
             setSettled((n) => n + 1);
             setPhase('ready');
@@ -1417,14 +1443,13 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             if (hasResultsRef.current) {
                 // The first failure is announced by the notice that appears;
                 // a "Try again" that fails again would otherwise be silent.
-                setReadNote(refreshFailedRef.current ? 'Couldn’t refresh your job matches again.' : '');
+                const again = listReadRef.current ? 'refresh' : 'load';
+                setReadNote(refreshFailedRef.current ? `Couldn’t ${again} your job matches again.` : '');
                 setRefreshFailed(true);
                 return;
             }
             // Only the panel's own sentences are shown; a dropped connection
             // would otherwise print the browser's wording.
-            setErrorMsg(e instanceof Error && (e.message === LOAD_FAILED_MESSAGE || e.message === REFRESH_FAILED_MESSAGE)
-                ? e.message : LOAD_FAILED_MESSAGE);
             setPhase('error');
         }
     }, [authed, clearShownResults, setRefreshFailed, setRefreshRunning, signInUrl]);
@@ -1444,12 +1469,13 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
     // A notice's Refresh unmounts with the list it reloads; focus goes to the
     // panel heading once the reload settles instead of dropping to <body>.
     // A refresh does not move focus: the heading takes it only when the control
-    // that was pressed left the page with the notice it belonged to.
+    // that was pressed left the page and focus was lost with it. A reader who
+    // has moved on (a field, the composer) is left where they are.
     React.useEffect(() => {
         if (phase === 'loading' || !refocusRef.current) return;
         const control = refocusRef.current;
         refocusRef.current = null;
-        if (!control.isConnected) {
+        if (!control.isConnected && document.activeElement === document.body) {
             // Every phase renders the heading, so it is always there to take focus.
             // preventScroll: the anchor restore has put the reader's row back,
             // and focusing the heading must not scroll it away again.
@@ -1626,7 +1652,10 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
     React.useEffect(() => {
         if (!authed && endedFocusRef.current) {
             endedFocusRef.current = false;
-            document.getElementById('job-match-panel-title')!.focus();
+            // Only if it was lost: the reader may have moved on during the read.
+            if (document.activeElement === document.body) {
+                document.getElementById('job-match-panel-title')!.focus();
+            }
         }
     }, [authed, sessionEnded]);
     React.useEffect(() => {
@@ -1792,8 +1821,17 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
         return (
             <section className="card bg-dark mb-3" data-bs-theme="dark" data-testid="job-match-panel"
                      aria-labelledby="job-match-panel-title">
-                <div className="card-header">
+                <div className="card-header d-flex justify-content-between align-items-center">
                     <h2 id="job-match-panel-title" className="job-match-panel-title mb-0" tabIndex={-1}>Your Job Matches</h2>
+                    {/* Kept in every state so the header never changes height;
+                        inert while the first read is in flight, but not
+                        `disabled`, which would drop focus to <body>. */}
+                    <button type="button" className="btn btn-sm btn-outline-light job-match-refresh-loading"
+                            aria-disabled="true" aria-busy="true"
+                            aria-label="Refresh match status" title="Refresh match status"
+                            data-testid="job-match-refresh">
+                        <Icon name="spinner" />
+                    </button>
                 </div>
                 <div className="card-body">
                     <div role="status" aria-live="polite" data-testid="job-match-loading">
@@ -1819,19 +1857,27 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
         return (
             <section className="card bg-dark mb-3" data-bs-theme="dark" data-testid="job-match-panel"
                      aria-labelledby="job-match-panel-title">
-                <div className="card-header">
+                <div className="card-header d-flex justify-content-between align-items-center">
                     <h2 id="job-match-panel-title" className="job-match-panel-title mb-0" tabIndex={-1}>Your Job Matches</h2>
+                    <button type="button" className="btn btn-sm btn-outline-light" onClick={fetchStatus}
+                            aria-label="Refresh match status" title="Refresh match status"
+                            data-testid="job-match-refresh">
+                        <Icon name="refresh-cw" />
+                    </button>
                 </div>
                 <div className="card-body">
-                    <div className="alert alert-danger" role="alert" data-testid="job-match-error">
-                        {errorMsg || 'We couldn’t load your job matches. Please try again.'}
-                        <div className="mt-2">
-                            <button type="button" className="btn btn-sm btn-primary"
-                                    onClick={fetchStatus} aria-label="Retry loading matches">
-                                <Icon name="refresh-cw" className="me-1" />Try again
-                            </button>
+                    <div className="alert alert-danger job-match-error-alert d-flex align-items-start gap-2"
+                         role="alert" data-testid="job-match-error">
+                        <Icon name="alert-triangle" size={20} className="job-match-error-icon" />
+                        <div>
+                            <h3 className="job-match-error-heading mb-1">Couldn’t load your matches</h3>
+                            <p className="job-match-error-body mb-0">This doesn’t affect your saved requirements.</p>
                         </div>
                     </div>
+                    <button type="button" className="btn btn-sm btn-primary job-match-error-retry"
+                            onClick={reloadFromNotice}>
+                        <Icon name="refresh-cw" />Try again
+                    </button>
                 </div>
                 {readAnnouncer}
                 {recheckAnnouncer}
@@ -1842,13 +1888,14 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
     // The failed notice names the time of what is on screen: the revision the
     // "Results generated at" line prints in that view (the last successful read
     // when the rows carry no time). With nothing listed it only says when the
-    // last successful read was, and never "Showing results".
+    // last successful read was, and never "Showing results". If the list was
+    // never read it gives no time and says it could not be loaded.
     // The count-only view lists nothing, so it says "This count is from".
     const failedFor = (shownRevision: RevisionBlock | null | undefined, shown: 'listed' | 'count' | 'nothing') => {
         if (!refreshFailed) {
             return null;
         }
-        const lastChecked = formatWhen(lastLoadedAt)!;
+        const lastChecked = formatWhen(lastLoadedAt);
         return {
             since: shown === 'nothing' ? null : formatWhen(shownRevision?.generated_at) ?? lastChecked,
             lastChecked,
