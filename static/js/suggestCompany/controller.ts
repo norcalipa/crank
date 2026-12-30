@@ -34,6 +34,9 @@ export interface SuggestCompanyContext {
 export interface SuggestCompanyState {
     open: boolean;
     context: SuggestCompanyContext | null;
+    // How many account changes have discarded the dialogs (issue #626);
+    // absent until the first one.
+    purgeCount?: number;
 }
 
 export const SUGGEST_COMPANY_EVENT = 'crank:suggest-company';
@@ -113,7 +116,7 @@ export function normalizeSuggestCompanyContext(detail: unknown): SuggestCompanyC
 }
 
 export function openSuggestCompany(context?: Partial<SuggestCompanyContext>): void {
-    state = {open: true, context: normalizeSuggestCompanyContext(context ?? {source: 'assistant'})};
+    state = {...state, open: true, context: normalizeSuggestCompanyContext(context ?? {source: 'assistant'})};
     notify();
 }
 
@@ -141,12 +144,27 @@ function handleSuggestCompanyWindowEvent(event: Event): void {
     openSuggestCompany(normalizeSuggestCompanyContext(detail));
 }
 
-// Attaches the cross-bundle window-event listener; returns a teardown that
-// removes it. Safe to call once per host mount (the host is a module-level
-// singleton per page, see mount.tsx).
+// A sign-out or account switch (issue #626): nothing the previous person was
+// given or typed may stay. The context goes too (it can carry their search
+// term), and the count tells the dialogs to discard their own fields, open or
+// not.
+function handlePrivateStatePurged(): void {
+    state = {open: false, context: null, purgeCount: getSuggestCompanyPurgeCount() + 1};
+    notify();
+}
+
+export function getSuggestCompanyPurgeCount(): number {
+    return state.purgeCount ?? 0;
+}
+
+// Attaches the cross-bundle window-event listener and the account-change
+// listener; returns a teardown that removes them. Safe to call once per host
+// mount (the host is a module-level singleton per page, see mount.tsx).
 export function installSuggestCompanyBridge(): () => void {
     window.addEventListener(SUGGEST_COMPANY_EVENT, handleSuggestCompanyWindowEvent);
+    document.addEventListener('crank:private-state-purged', handlePrivateStatePurged);
     return () => {
+        document.removeEventListener('crank:private-state-purged', handlePrivateStatePurged);
         window.removeEventListener(SUGGEST_COMPANY_EVENT, handleSuggestCompanyWindowEvent);
     };
 }

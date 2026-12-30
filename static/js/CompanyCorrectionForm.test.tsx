@@ -787,7 +787,22 @@ describe('CompanyCorrectionForm', () => {
             hidden.remove();
         });
 
-        test('blurs when neither the opener nor a company entry exists', async () => {
+        test('focuses the main content when neither the opener nor a company entry exists', async () => {
+            const main = document.createElement('main');
+            main.id = 'main-content';
+            main.tabIndex = -1;
+            document.body.appendChild(main);
+            const opener = document.createElement('button');
+            document.body.appendChild(opener);
+            opener.focus();
+            const {unmount} = renderForm();
+            opener.remove();
+            unmount();
+            expect(main).toHaveFocus();
+            main.remove();
+        });
+
+        test('leaves a reader who is elsewhere where they are', async () => {
             const opener = document.createElement('button');
             document.body.appendChild(opener);
             opener.focus();
@@ -796,8 +811,8 @@ describe('CompanyCorrectionForm', () => {
             const stray = document.createElement('input');
             document.body.appendChild(stray);
             stray.focus();
-            expect(() => unmount()).not.toThrow();
-            expect(opener).not.toHaveFocus();
+            unmount();
+            expect(stray).toHaveFocus();
             stray.remove();
         });
 

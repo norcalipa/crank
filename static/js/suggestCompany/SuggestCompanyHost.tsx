@@ -23,9 +23,10 @@ const SuggestCompanyHost: React.FC = () => {
                 visible={state.open && !showCorrection}
                 context={context}
                 onClose={closeSuggestCompany}
+                purgeCount={state.purgeCount}
             />
             {showCorrection && context && (
-                <CompanyCorrectionForm context={context} onClose={closeSuggestCompany}/>
+                <CompanyCorrectionForm key={state.purgeCount} context={context} onClose={closeSuggestCompany}/>
             )}
         </>
     );

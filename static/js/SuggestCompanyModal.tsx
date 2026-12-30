@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
 import {createPortal} from 'react-dom';
+import {restoreDialogFocus} from './dialogFocus';
 import {lockBackground, unlockBackground} from './modalIsolation';
 import type {SuggestCompanyContext} from './suggestCompany/controller';
 
@@ -12,6 +13,9 @@ interface SuggestCompanyModalProps {
     // rendered into the form; `source`/`searchTerm`/`page`/`organizationId`
     // are the caller's concern and are never sent to the API.
     context?: SuggestCompanyContext | null;
+    // Changes on a sign-out or account switch (issue #626): every field and
+    // any submit still in flight is discarded.
+    purgeCount?: number;
 }
 
 interface SuggestCompanyModalState {
@@ -28,6 +32,18 @@ interface SuggestCompanyModalState {
     authRequired: boolean;
 }
 
+const EMPTY_FORM: SuggestCompanyModalState = {
+    companyName: '',
+    websiteUrl: '',
+    careersUrl: '',
+    reason: '',
+    submitting: false,
+    error: '',
+    fieldErrors: {},
+    success: false,
+    authRequired: false,
+};
+
 function getCookie(name: string): string {
     const match = document.cookie.match('(^|;)\\s*' + name + '\\s*=\\s*([^;]+)');
     return match ? decodeURIComponent(match[2]) : '';
@@ -36,17 +52,7 @@ function getCookie(name: string): string {
 class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, SuggestCompanyModalState> {
     constructor(props: SuggestCompanyModalProps) {
         super(props);
-        this.state = {
-            companyName: props.context?.companyName || '',
-            websiteUrl: '',
-            careersUrl: '',
-            reason: '',
-            submitting: false,
-            error: '',
-            fieldErrors: {},
-            success: false,
-            authRequired: false,
-        };
+        this.state = {...EMPTY_FORM, companyName: props.context?.companyName || ''};
     }
 
     private closeButtonRef = React.createRef<HTMLButtonElement>();
@@ -54,15 +60,13 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
     // Element that had focus when the dialog opened (the trigger). Restored on
     // close so keyboard and pointer users return to where they left off.
     private openerRef: HTMLElement | null = null;
-    // Set by handler-initiated closes so the focus restore is retried after
-    // background isolation is released (issue #464): the opener lives in the
-    // inert background, so the synchronous restore attempt alone can
-    // silently fail in real browsers.
-    private pendingRestoreFocus = false;
     // Synchronous double-submit guard (issue #471 AC-7): `disabled={submitting}`
     // alone is not enough because two synchronous submit events in the same
     // tick both fire before React commits the state update.
     private submitInFlight = false;
+    // Bumped whenever the form is discarded, so a late answer to an earlier
+    // submit is ignored.
+    private formGeneration = 0;
 
     componentDidMount() {
         // Guard against a stale keydown listener after the modal closes.
@@ -83,19 +87,11 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
         }
     }
 
-    getSnapshotBeforeUpdate(prevProps: SuggestCompanyModalProps): boolean {
-        // Runs before the DOM update: record whether keyboard focus is inside
-        // the modal while it is about to close. Once the modal unmounts the
-        // browser resets focus to <body>, so this is the only reliable place
-        // to detect it (issue #464).
-        return Boolean(
-            prevProps.visible && this.modalRef.current
-            && document.activeElement instanceof HTMLElement
-            && this.modalRef.current.contains(document.activeElement)
-        );
-    }
-
-    componentDidUpdate(prevProps: SuggestCompanyModalProps, _prevState: Readonly<SuggestCompanyModalState>, focusWasInside: boolean) {
+    componentDidUpdate(prevProps: SuggestCompanyModalProps) {
+        const purged = this.props.purgeCount !== prevProps.purgeCount;
+        if (purged) {
+            this.discardForm();
+        }
         if (this.props.visible && !prevProps.visible) {
             // Capture the opener BEFORE lockBackground() inerts the shell (issue
             // #464 contract): inerting blurs the trigger and resets activeElement to <body> in real
@@ -108,7 +104,6 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
             // the actual document scroller) for the modal's lifetime, then
             // move focus into the dialog (WAI-ARIA dialog pattern, issue #464).
             lockBackground();
-            this.pendingRestoreFocus = false;
             this.closeButtonRef.current?.focus();
             // Prefill the company name from the trigger's context (issue
             // #471 AC-5). A reopen with no context (or no companyName)
@@ -118,29 +113,21 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
             // Release background isolation BEFORE restoring focus: the
             // opener sits in the inert background, so restoring earlier
             // would silently fail in real browsers (issue #464 focus-restore
-            // contract). Handler-initiated closes set pendingRestoreFocus;
-            // parent-initiated closes restore whenever focus was inside.
+            // contract).
             unlockBackground();
-            if (focusWasInside || this.pendingRestoreFocus) {
-                this.restoreFocusToOpener();
-                this.pendingRestoreFocus = false;
-            }
+            this.restoreFocusToOpener(purged);
         }
     }
 
     // Restore focus to the trigger element on close (WAI-ARIA dialog pattern).
-    // An account change can remove the opener while the dialog is open (issue
-    // #574): focus held by the dialog, or already dropped to <body>, then goes
-    // to the main content. Focus anywhere else stays put.
-    private restoreFocusToOpener = () => {
-        if (this.openerRef && this.openerRef.isConnected) {
-            this.openerRef.focus();
-            return;
-        }
-        const focused = document.activeElement;
-        if (focused === document.body || this.modalRef.current?.contains(focused)) {
-            document.getElementById('main-content')?.focus({preventScroll: true});
-        }
+    private restoreFocusToOpener = (afterRender = false) => {
+        restoreDialogFocus(this.openerRef, this.modalRef.current, afterRender);
+    };
+
+    private discardForm = () => {
+        this.formGeneration += 1;
+        this.submitInFlight = false;
+        this.setState(EMPTY_FORM);
     };
 
     private getFocusableElements = (): HTMLElement[] => {
@@ -199,6 +186,7 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
             return;
         }
         this.submitInFlight = true;
+        const generation = this.formGeneration;
         this.setState({submitting: true, error: '', fieldErrors: {}, success: false, authRequired: false});
         try {
             const response = await fetch('/api/company-requests/', {
@@ -215,6 +203,7 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
                 }),
             });
             const data = await response.json();
+            if (generation !== this.formGeneration) return;
             if (response.ok) {
                 this.setState({success: true, submitting: false});
             } else if (response.status === 401) {
@@ -230,12 +219,14 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
                 });
             }
         } catch {
+            if (generation !== this.formGeneration) return;
             this.setState({
                 submitting: false,
                 error: 'Network error. Please try again.',
             });
         } finally {
-            this.submitInFlight = false;
+            // A discarded submit must not release the guard of a later one.
+            if (generation === this.formGeneration) this.submitInFlight = false;
         }
     };
 
@@ -246,18 +237,7 @@ class SuggestCompanyModal extends React.Component<SuggestCompanyModalProps, Sugg
         // retried by componentDidUpdate after the isolation is released
         // (issue #464).
         this.restoreFocusToOpener();
-        this.pendingRestoreFocus = true;
-        this.setState({
-            companyName: '',
-            websiteUrl: '',
-            careersUrl: '',
-            reason: '',
-            submitting: false,
-            error: '',
-            fieldErrors: {},
-            success: false,
-            authRequired: false,
-        });
+        this.discardForm();
         this.props.onClose();
     };
 
