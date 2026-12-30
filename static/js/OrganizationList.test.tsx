@@ -4292,4 +4292,185 @@ describe('OrganizationList', () => {
             expect(new Set(ids).size).toBe(ids.length);
         });
     });
+
+    describe('signed-in controls follow the observed account (issue #574)', () => {
+        let uninstall: (() => void) | null = null;
+        const purge = () => act(() => { document.dispatchEvent(new CustomEvent('crank:private-state-purged')); });
+        const hydrate = (detail: Record<string, unknown>) => act(() => {
+            document.dispatchEvent(new CustomEvent('crank:auth-hydrated', {detail}));
+        });
+        const settle = () => act(async () => { await Promise.resolve(); });
+        const correctionCalls = () => (global.fetch as jest.Mock).mock.calls
+            .filter(([url]) => String(url).includes('/api/company-corrections/'));
+
+        // The toolbar button and the copy under the list (shown on phones): both
+        // are always in the DOM when offered, CSS picks one per width.
+        const expectSuggestButtons = (offered: boolean) => {
+            for (const id of ['suggest-company-btn', 'suggest-company-footer-btn']) {
+                expect(screen.queryAllByTestId(id)).toHaveLength(offered ? 1 : 0);
+            }
+        };
+
+        beforeEach(() => {
+            window.sessionStorage.clear();
+        });
+
+        afterEach(() => {
+            uninstall?.();
+            uninstall = null;
+            window.sessionStorage.clear();
+        });
+
+        test('the toolbar and footer buttons follow a known account', async () => {
+            act(() => setWorkspaceAccount({status: 'authenticated', key: 'ann'}));
+            render(<OrganizationList organizations={organizations} isAuthenticated={false} />);
+            expectSuggestButtons(true);
+            act(() => setWorkspaceAccount({status: 'anonymous', key: ''}));
+            expectSuggestButtons(false);
+        });
+
+        test('a purge hides the controls before any hydration, and a different observed user brings them back', async () => {
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            expectSuggestButtons(true);
+
+            purge();
+            expectSuggestButtons(false);
+
+            hydrate({authenticated: true, username: 'bob'});
+            expectSuggestButtons(true);
+        });
+
+        test('a purge followed by an unobserved answer stays signed out', async () => {
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            purge();
+            hydrate({unobserved: true});
+            await settle();
+            expectSuggestButtons(false);
+        });
+
+        test('a company opened after the sign-out shows the sign-in prompt and requests no corrections', async () => {
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} signInUrlTemplate="/accounts/login/?next=/c/__COMPANY_ID__/" />);
+            purge();
+            hydrate({authenticated: false});
+            fireEvent.click(screen.getAllByText('Organization 1')[0]);
+            await screen.findByTestId('company-view');
+            expect(await screen.findByTestId('company-sign-in-cta')).toBeInTheDocument();
+            expect(screen.queryByTestId('company-chat-cta')).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', {name: /Suggest a correction/})).not.toBeInTheDocument();
+            expect(correctionCalls()).toHaveLength(0);
+        });
+
+        test('an account never observed here keeps the mount value, signed in or not', () => {
+            const first = render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            expectSuggestButtons(true);
+            first.unmount();
+            render(<OrganizationList organizations={organizations} isAuthenticated={false} />);
+            expectSuggestButtons(false);
+        });
+
+        test('the empty-state link follows the account once the store knows it', () => {
+            window.history.replaceState({}, '', '/?search=zzz-no-match');
+            act(() => setWorkspaceAccount({status: 'authenticated', key: 'ann'}));
+            render(<OrganizationList organizations={organizations} isAuthenticated={false} canSuggestCompany={false} />);
+            expect(screen.getByTestId('suggest-company-empty-btn')).toBeInTheDocument();
+            act(() => setWorkspaceAccount({status: 'anonymous', key: ''}));
+            expect(screen.queryByTestId('suggest-company-empty-btn')).not.toBeInTheDocument();
+        });
+
+        test('the empty-state link uses canSuggestCompany while the account was never observed', () => {
+            window.history.replaceState({}, '', '/?search=zzz-no-match');
+            render(<OrganizationList organizations={organizations} isAuthenticated={false} canSuggestCompany={true} />);
+            expect(screen.getByTestId('suggest-company-empty-btn')).toBeInTheDocument();
+        });
+
+        test('a purge removes the empty-state link', () => {
+            window.history.replaceState({}, '', '/?search=zzz-no-match');
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} canSuggestCompany={true} />);
+            expect(screen.getByTestId('suggest-company-empty-btn')).toBeInTheDocument();
+            purge();
+            expect(screen.queryByTestId('suggest-company-empty-btn')).not.toBeInTheDocument();
+        });
+
+        test('a purge on a page whose account was never observed signs it out until a check succeeds', async () => {
+            uninstall = installWorkspacePersistence();
+            hydrate({unobserved: true});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} signInUrlTemplate="/accounts/login/?next=/c/__COMPANY_ID__/" />);
+            expectSuggestButtons(true);
+
+            purge();
+            expectSuggestButtons(false);
+            hydrate({unobserved: true});
+            await settle();
+            expectSuggestButtons(false);
+            fireEvent.click(screen.getAllByText('Organization 1')[0]);
+            expect(await screen.findByTestId('company-sign-in-cta')).toBeInTheDocument();
+            expect(screen.queryByTestId('company-chat-cta')).not.toBeInTheDocument();
+            expect(correctionCalls()).toHaveLength(0);
+
+            hydrate({authenticated: true, username: 'bob'});
+            expectSuggestButtons(true);
+            expect(await screen.findByTestId('company-chat-cta')).toBeInTheDocument();
+        });
+
+        test.each([
+            ['suggest-company-btn', '/'],
+            ['suggest-company-footer-btn', '/'],
+            ['suggest-company-empty-btn', '/?search=zzz-no-match'],
+        ])('focus on %s moves to the results when a purge removes it', (testId, url) => {
+            window.history.replaceState({}, '', url);
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            screen.getByTestId(testId).focus();
+            purge();
+            expect(screen.queryByTestId(testId)).not.toBeInTheDocument();
+            expect(screen.getByTestId('organization-results-region')).toHaveFocus();
+        });
+
+        // The two account changes that move only one of the fields the focus handoff compares.
+        test.each([
+            ['on a page never observed', {unobserved: true}, () => purge()],
+            ['answered signed out in the same commit', {authenticated: true, username: 'ann'}, () => act(() => {
+                purge();
+                hydrate({authenticated: false});
+            })],
+        ])('focus moves to the results when a purge %s removes the button', (_case, first, change) => {
+            uninstall = installWorkspacePersistence();
+            hydrate(first);
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            screen.getByTestId('suggest-company-btn').focus();
+            change();
+            expect(screen.queryByTestId('suggest-company-btn')).not.toBeInTheDocument();
+            expect(screen.getByTestId('organization-results-region')).toHaveFocus();
+        });
+
+        test('a purge leaves focus alone on a control that stays, and on <body>', () => {
+            uninstall = installWorkspacePersistence();
+            hydrate({authenticated: true, username: 'ann'});
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            const search = screen.getByRole('textbox', {name: 'Search companies'});
+            search.focus();
+            purge();
+            expect(search).toHaveFocus();
+            hydrate({authenticated: true, username: 'bob'});
+            search.blur();
+            purge();
+            expect(document.body).toHaveFocus();
+        });
+
+        test('a first observation that keeps the button keeps its focus', () => {
+            render(<OrganizationList organizations={organizations} isAuthenticated={true} />);
+            screen.getByTestId('suggest-company-btn').focus();
+            act(() => setWorkspaceAccount({status: 'authenticated', key: 'ann'}));
+            expect(screen.getByTestId('suggest-company-btn')).toHaveFocus();
+        });
+    });
 });

@@ -117,7 +117,7 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
             )}
             {fields.length > 0 && (
                 <div className="mt-2 evidence-group" data-testid="field-evidence">
-                    <h4 className="h6 fw-semibold mt-3 mb-2">Field evidence</h4>
+                    <h4 className="h6 fw-semibold mt-3 mb-0">Field evidence</h4>
                     {fields.map(field => {
                         const key = field.field_key;
                         const status: EvidenceStatusKey = field.status || (field.stale ? 'stale' : 'verified');
@@ -129,7 +129,7 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
                                            testId={`field-status-${key}`}/>
                         );
                         return (
-                            <div className="row mb-2 align-items-baseline evidence-row" key={key}
+                            <div className="row align-items-baseline evidence-row" key={key}
                                  data-testid={`field-evidence-${key}`}>
                                 <div className="col-5 text-end fw-bold">{fieldKeyLabel(key)}:</div>
                                 <div className="col-7 evidence-row-value">
@@ -190,10 +190,13 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
                     })}
                 </div>
             )}
+            {/* No margin: each row's own padding spaces it, both under the empty
+                notice and under the rows with evidence, where the two groups are
+                one list and the divider between them sits like every other. */}
             {unverified.length > 0 && (
-                <div className="mt-2 evidence-group" data-testid="unverified-fields">
+                <div className="evidence-group" data-testid="unverified-fields">
                     {unverified.map(key => (
-                        <div className="row mb-1 align-items-baseline evidence-row" key={key}
+                        <div className="row align-items-baseline evidence-row" key={key}
                              data-testid={`field-unverified-${key}`}>
                             <div className="col-5 text-end fw-bold">{fieldKeyLabel(key)}:</div>
                             <div className="col-7 evidence-row-value">

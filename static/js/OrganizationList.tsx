@@ -23,7 +23,7 @@ import {
     setWorkspaceEntity,
     subscribeWorkspace,
 } from './workspace/store';
-import {RtoPolicyCode, WORKSPACE_FOCUS_EVENT, WorkspaceFilters} from './workspace/types';
+import {AccountStatus, RtoPolicyCode, WORKSPACE_FOCUS_EVENT, WorkspaceFilters} from './workspace/types';
 
 // The day "Last verified" prints is the UTC day: the same day the server
 // digests into the rankings revision, so a change the revision calls new is a
@@ -160,6 +160,9 @@ const RESULT_ANCHOR_SELECTOR = '.organization-row[data-organization-id]';
 const INSTANT = 'instant' as ScrollBehavior;
 
 interface OrganizationListState {
+    // The workspace store's observed account, and whether it was dropped (known, then unknown) by a purge; `signedIn` derives from them.
+    accountStatus: AccountStatus;
+    accountDropped: boolean;
     organizations: Organization[];
     filteredOrganizations: Organization[];
     fundingRoundChoices: Record<string, string>;
@@ -243,6 +246,8 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
             acceleratedVesting: urlState.acceleratedVesting,
             rtoPolicy: urlState.rtoPolicy,
             searchTerm: urlState.searchTerm,
+            accountStatus: getWorkspaceSnapshot().account.status,
+            accountDropped: false,
             view: null,
             choicesStatus: 'loading',
             shownRevision: props.revision ?? null,
@@ -324,7 +329,22 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
         this.startRevisionPolling();
     }
 
-    componentDidUpdate(_prevProps: unknown, prevState: OrganizationListState) {
+    // A "Suggest a company" button that holds focus and is about to be removed
+    // by an account change. Read before the commit: afterwards focus is on <body>.
+    getSnapshotBeforeUpdate(_prevProps: unknown, prevState: OrganizationListState): Element | null {
+        if (prevState.accountStatus === this.state.accountStatus
+            && prevState.accountDropped === this.state.accountDropped) {
+            return null;
+        }
+        // With the list mounted there is always a focused element (at least <body>).
+        const focused = document.activeElement as Element;
+        return focused.getAttribute('data-testid')?.startsWith('suggest-company') ? focused : null;
+    }
+
+    componentDidUpdate(_prevProps: unknown, prevState: OrganizationListState, focused?: Element | null) {
+        if (focused && !focused.isConnected) {
+            (this.resultsRef.current as HTMLDivElement).focus({preventScroll: true});
+        }
         // A loading view has no record yet: its id is the company the heading shows.
         // Going from "loading" to "no view" (Back before the record arrived) is a
         // change too, or the assistant keeps speaking for a company never shown.
@@ -818,6 +838,28 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
             : {surface: 'rankings', searchTerm, page: currentPage, ...view});
     };
 
+    // Re-render when the observed account changes. A purge leaves the account
+    // unknown after it was known: fail closed (signed out) until it is observed.
+    private syncAccount = (status: AccountStatus) => {
+        this.setState(prev => {
+            const accountDropped = status !== 'unknown' ? false : prev.accountDropped || prev.accountStatus !== 'unknown';
+            return prev.accountStatus === status && prev.accountDropped === accountDropped
+                ? null
+                : {accountStatus: status, accountDropped};
+        });
+    };
+
+    // The reader's signed-in state: the store's account when known, signed out
+    // after a purge, else the mount value (account never observed here).
+    private isSignedIn = (): boolean => {
+        const {accountStatus, accountDropped} = this.state;
+        if (accountStatus === 'authenticated') return true;
+        if (accountStatus === 'anonymous' || accountDropped) return false;
+        return !!this.props.isAuthenticated;
+    };
+
+    private accountKnown = (): boolean => this.state.accountStatus !== 'unknown' || this.state.accountDropped;
+
     handleWorkspaceChange = () => {
         this.restoreAfterHydration();
         const {account} = getWorkspaceSnapshot();
@@ -827,6 +869,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
             this.privateStateDropped = true;
         }
         this.lastAccountStatus = account.status;
+        this.syncAccount(account.status);
         const shown = this.state.view?.organization;
         if (shown
             && !this.closedAfterPurge
@@ -849,6 +892,9 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
     // close already made (`closedAfterPurge`) and never reads the wipe as a
     // reader's "Clear context", even when the account was never known.
     handlePrivateStatePurged = () => {
+        // Signed out from here even if this page never observed an account:
+        // the mount value predates the purge. The next observed answer wins.
+        this.setState({accountDropped: true});
         this.closeAfterPurge();
     };
 
@@ -1358,6 +1404,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
         const currentPreset = presets.find(preset => preset.id === this.props.currentAlgorithmId);
         const scoreLabel = currentPreset ? `Company score (${currentPreset.name})` : 'Company score';
         const commonRated = commonCoverage(currentOrganizations);
+        const signedIn = this.isSignedIn();
         const isEmpty = filteredOrganizations.length === 0;
 
         // Raw codes only appear as the explained error fallback; while the
@@ -1405,7 +1452,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
                     status={view.status}
                     organization={view.organization as CompanyDetailsOrganization | null}
                     name={view.name}
-                    isAuthenticated={this.props.isAuthenticated}
+                    isAuthenticated={signedIn}
                     signInUrlTemplate={this.props.signInUrlTemplate}
                     onBack={this.closeView}
                     onRetry={this.retryView}
@@ -1451,7 +1498,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
                     <span className="organization-filter-full">First vesting &lt; 1 year</span>
                     <span className="organization-filter-short">Vests &lt; 1 yr</span>
                 </label>
-                {this.props.isAuthenticated && !isEmpty && (
+                {signedIn && !isEmpty && (
                     <button type="button" className="btn btn-outline-secondary rankings-suggest"
                             data-testid="suggest-company-btn"
                             onClick={() => this.handleOpenSuggestModal('rankings')}>
@@ -1502,7 +1549,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
                     ? 'There are no companies that match your search or filters.'
                     : 'No companies are ranked with this preset right now.'}</p>
                 {(searchTerm || acceleratedVesting || rtoPolicy) && <button type="button" className="btn btn-primary" onClick={this.handleClearFilters}>Clear search and filters</button>}
-                {(this.props.canSuggestCompany || this.props.isAuthenticated) && <p className="mt-2 mb-0"><button type="button" className="btn btn-link p-0 suggest-company-empty" data-testid="suggest-company-empty-btn" onClick={() => this.handleOpenSuggestModal('rankings_empty')}>Suggest a company</button> for evaluation.</p>}
+                {(this.accountKnown() ? signedIn : (this.props.canSuggestCompany || this.props.isAuthenticated)) && <p className="mt-2 mb-0"><button type="button" className="btn btn-link p-0 suggest-company-empty" data-testid="suggest-company-empty-btn" onClick={() => this.handleOpenSuggestModal('rankings_empty')}>Suggest a company</button> for evaluation.</p>}
             </div>) : (<>
                 <div className="organization-results">
                 <div className="organization-list-header" aria-hidden="true">
@@ -1558,7 +1605,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
                 </ol>
                 </div>
                 {pageCount > 1 && <div className="rankings-pager-bottom">{renderPager('bottom')}</div>}
-                {this.props.isAuthenticated && (
+                {signedIn && (
                     <button type="button" className="btn btn-outline-secondary rankings-suggest rankings-suggest--footer"
                             data-testid="suggest-company-footer-btn"
                             onClick={() => this.handleOpenSuggestModal('rankings')}>

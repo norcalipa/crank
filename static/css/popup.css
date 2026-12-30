@@ -5459,7 +5459,7 @@ span.priority-chip-button { cursor: default; }
 
 .evidence-external-note { color: var(--bs-secondary-color); font-size: .75rem; }
 
-.evidence-timestamps { margin-top: .25rem; }
+.evidence-timestamps { margin-block: 0; }
 
 .evidence-timestamps summary {
     display: list-item;
@@ -5492,10 +5492,17 @@ span.priority-chip-button { cursor: default; }
 
 .evidence-skeleton { min-block-size: 11rem; }
 
+.evidence-row {
+    padding-block: .5rem;
+}
+
+.evidence-pending-item + .evidence-pending-item {
+    padding-top: .5rem;
+}
+
 .evidence-row + .evidence-row,
 .evidence-pending-item + .evidence-pending-item,
 .evidence-group + .evidence-group > .evidence-row:first-child {
-    padding-top: .5rem;
     background: linear-gradient(var(--bs-border-color-translucent), var(--bs-border-color-translucent))
         center top / calc(100% - var(--bs-gutter-x)) 1px no-repeat;
 }
