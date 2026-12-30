@@ -74,11 +74,11 @@ lands — implemented-before-documented rule, per #463's registry).
   2 KB are rejected with 400 `invalid_context` before anything is persisted or
   rate-limited). Entities are re-resolved server side under the same
   visibility rules as the assistant catalog, match generation and employer
-  resolution (active organizations with `Organization.public=True`; publicly
-  traded is the separate `funding_round == "P"`, so a non-public organization
+  resolution (active organizations; `Organization.public` means publicly
+  traded and is not a visibility control, so an inactive organization
   is never pinned, citable, saved as a result card or openable), active
-  listings whose employer is not hidden (a listing linked to an inactive or
-  non-public organization is excluded from every live read the assistant and
+  listings whose employer is not hidden (a listing linked to an inactive
+  organization is excluded from every live read the assistant and
   the job-match panel make and from every committed-match read, but not from
   persisted assistant replies, which are served as stored; `crank/services/organization_visibility.py` is the one
   statement of the rule), active algorithms, and the
@@ -649,8 +649,8 @@ compared with `main`, requests in flight, concurrency against real Redis), `cran
   the preference row; audit rows contain action metadata, not preference values.
 - Matches are owner-scoped, and only active, non-dismissed listings are
   presented. A closed/expired listing is excluded from list/detail/actions.
-  So is a match or listing whose employer is hidden (inactive or
-  `public=False`), in the assistant tools, live and committed match reads,
+  So is a match or listing whose employer is hidden (inactive), in the
+  assistant tools, live and committed match reads,
   counts and ranked cards. Persisted assistant replies are the exception:
   they are served as stored, so cards for an employer hidden after the turn
   stay in that history. The rule is read at request time for every match read

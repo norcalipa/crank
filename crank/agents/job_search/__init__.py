@@ -12,7 +12,7 @@ Security model
 --------------
 * The model can only learn about organizations that the ``org_datasource`` /
   ``score_datasource`` ports return. Those ports are injected and, by default,
-  query only active/public ``Organization`` rows with fixed result limits.
+  query only active ``Organization`` rows with fixed result limits.
 * The model output is validated against ``AssistantCompletion``. Organization
   IDs cited by the model that are **not** a subset of the server-controlled
   catalog are rejected up front (hallucinated IDs) and never persisted.

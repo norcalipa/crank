@@ -5,7 +5,7 @@
 These are the **only** ways the model may learn about organizations and score
 summaries. Inputs are validated against fixed schemas with fixed result limits;
 organization/source text is treated as untrusted and relayed as-is. The default
-``*_datasource`` implementations query only active/public ``Organization`` rows
+``*_datasource`` implementations query only active ``Organization`` rows
 (and their target ``Score`` rows) through the Django ORM; callers may inject
 fakes for tests. There is intentionally no mechanism here for reaching
 arbitrary models, SQL, files, hosts, or URLs.
@@ -140,7 +140,7 @@ def normalize_score_summary_rows(rows: list[Any] | None) -> list[dict[str, Any]]
 def default_organization_datasource(
     filters: Mapping[str, Any], limit: int
 ) -> list[Any]:
-    """Server-controlled query: active, public organizations only.
+    """Server-controlled query: active organizations only.
 
     Import is deferred so importing this package never requires Django settings
     to be configured. Filters are already validated by the caller.

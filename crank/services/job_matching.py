@@ -712,7 +712,7 @@ def match_organizations(
     """Return ranked organization matches for *user*.
 
     1. Read preferences → JobCriteria.
-    2. Query active, public organizations.
+    2. Query active organizations.
     3. Hard-filter (public-only, RTO ceiling, exclusions).
     4. Order survivors by the priorities they meet (the figure the company
        view prints), then by the ratings average, then by id.

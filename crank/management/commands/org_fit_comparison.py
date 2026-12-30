@@ -32,6 +32,7 @@ from crank.agents.jobs.ranking_config import DEFAULT_CONFIG
 from crank.models.organization import Organization
 from crank.models.preference import SCHEMA_VERSION, default_preferences
 from crank.services import job_matching
+from crank.services.organization_visibility import visible_organizations
 
 TOP = 10
 
@@ -115,7 +116,7 @@ class Command(BaseCommand):
         cap = job_matching.MAX_MATCH_RESULTS
         # The assistant's list: the first 100 candidates (cap * 4), as match_organizations reads them;
         # the panel's smaller window is not run here.
-        organizations = list(Organization.objects.filter(status=1, public=True)[: cap * 4])
+        organizations = list(visible_organizations()[: cap * 4])
         evidence = job_matching._resolve_evidence([int(o.pk) for o in organizations])
         out("org_fit_comparison (read-only; synthetic readers; no user data read; no rows written; ratings cache filled)")
         out(f"organizations={len(organizations)}")

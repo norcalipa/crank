@@ -128,7 +128,7 @@ def test_default_loaders_enforce_visibility(db, django_user_model):
     from django.test import override_settings
 
     visible = Organization.objects.create(name="Visible", status=1, public=True)
-    # ``Organization.public`` is the visibility flag shared with the assistant catalog.
+    # ``public`` means publicly traded, so a private company resolves too.
     private = Organization.objects.create(name="Private", status=1, public=False)
     inactive = Organization.objects.create(name="Inactive", status=0, public=True)
     algo = ScoreAlgorithm.objects.create(name="Preset", status=1)
@@ -140,9 +140,8 @@ def test_default_loaders_enforce_visibility(db, django_user_model):
          "algorithm_id": off_algo.id},
         user=user,
     )
-    assert ctx.exposed_organization_ids() == {visible.id}
+    assert ctx.exposed_organization_ids() == {visible.id, private.id}
     assert set(ctx.unresolved) == {
-        f"comparison_ids:{private.id}",
         f"comparison_ids:{inactive.id}",
         f"algorithm_id:{off_algo.id}",
     }
@@ -183,7 +182,7 @@ def test_default_loaders_listing(db):
         assert page_context._load_listing(6) is None
 
 
-def test_listing_resolution_hides_non_public_and_inactive_employers(db):
+def test_listing_resolution_shows_private_and_hides_inactive_employers(db):
     from crank.models.job import JobListing, JobSourceCatalog
     from crank.models.organization import Organization
 
@@ -208,15 +207,16 @@ def test_listing_resolution_hides_non_public_and_inactive_employers(db):
 
     assert page_context._load_listing(visible.id)["organization_name"] == "Vis"
     assert page_context._load_listing(orphan.id)["id"] == orphan.id
-    for hidden in (private, inactive, closed):
+    assert page_context._load_listing(private.id)["organization_name"] == "Priv"
+    for hidden in (inactive, closed):
         assert page_context._load_listing(hidden.id) is None
 
-    ctx = page_context.resolve({"revision": 1, "job_id": private.id}, user=None, loaders=Loaders(
+    ctx = page_context.resolve({"revision": 1, "job_id": inactive.id}, user=None, loaders=Loaders(
         organizations=page_context.DEFAULT_LOADERS.organizations,
         listing=page_context.DEFAULT_LOADERS.listing,
         algorithm=lambda _i: None,
         preference_revision=lambda _u: None,
         result_generation=lambda _u: None,
     ))
-    assert ctx.listing is None and ctx.unresolved == (f"job_id:{private.id}",)
-    assert "Priv" not in ctx.to_model_text()
+    assert ctx.listing is None and ctx.unresolved == (f"job_id:{inactive.id}",)
+    assert "Inact" not in ctx.to_model_text()

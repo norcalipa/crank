@@ -103,7 +103,7 @@ class TestStaleGoldenConversation:
         assert "pending_review" not in catalog.split("id=2 ", 1)[1].split("\n", 1)[0]
         assert "id=3 name='Legacy Datasource Co' funding_round=S rto_policy=H facts=not_provided" in catalog
         # ...the rule for wording it...
-        assert result.prompt_id == "job_search_system_v6"
+        assert result.prompt_id == "job_search_system_v7"
         assert "EVIDENCE HONESTY" in system
         # ...and the card the user sees carry the same numbers.
         cards = {o.id: o for o in result.results.organizations}

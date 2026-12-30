@@ -499,9 +499,7 @@ class FitEndpointTests(CompanyViewTestBase):
         self.assertTrue(body["requirements"])
         self.assertIsNotNone(body["coverage"])
 
-    def test_a_company_that_is_not_public_still_gets_an_answer_until_561(self):
-        # Which records get a page is the owner's open decision (#561): the
-        # rule is the three organization endpoints' (active records only).
+    def test_a_private_company_gets_an_answer(self):
         Organization.objects.filter(pk=self.org.pk).update(public=False)
         self.assertEqual(self.fit().status_code, 200)
 
@@ -622,7 +620,7 @@ class JobsEndpointTests(CompanyViewTestBase):
         self.assertEqual(response.json()["inventory"], "unavailable")
         self.assertEqual(response["Cache-Control"], "private, no-store")
 
-    def test_a_company_that_is_not_public_still_gets_an_answer_until_561(self):
+    def test_a_private_company_gets_an_answer(self):
         Organization.objects.filter(pk=self.org.pk).update(public=False)
         self.assertEqual(self.jobs().json()["inventory"], "available")
 

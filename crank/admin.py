@@ -357,6 +357,15 @@ class OrganizationAdmin(admin.ModelAdmin):
     model = Organization
     inlines = [ScoreInline]
 
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        # Set here rather than on the model, which would need a migration.
+        kwargs["help_texts"] = {
+            "public": "The company is publicly traded. This does not hide or "
+                      "show it anywhere; use status for that.",
+            **kwargs.get("help_texts", {}),
+        }
+        return super().get_form(request, obj, change=change, **kwargs)
+
 
 class UserPreferenceAdmin(StaffOnlyAdminMixin, admin.ModelAdmin):
     model = UserPreference

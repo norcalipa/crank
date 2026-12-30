@@ -168,3 +168,8 @@ class OrgFitComparisonTests(TestCase):
         self.assertEqual(old_score(organization, vesting), 12.5 + 12.5)
         bare = SimpleNamespace(pk=2, funding_round=None, rto_policy=None, accelerated_vesting=None, avg_scores=list)
         self.assertEqual(old_score(bare, vesting), 0.0)
+
+    def test_private_companies_are_compared_and_inactive_ones_are_not(self):
+        Organization.objects.create(name="Private", public=False, status=1)
+        Organization.objects.create(name="Gone", public=False, status=0)
+        self.assertIn("organizations=1", run())

@@ -10,8 +10,8 @@ fills is the reader-neutral average-score entry that ``Organization.avg_scores``
 keeps for every reader. Every answer is ``private, no-store``.
 
 Which organizations get a page is the same rule the three organization
-endpoints in ``crank/views/api.py`` use (active records, 404 otherwise); the
-``public`` flag is deliberately not consulted here (see issue #561).
+endpoints in ``crank/views/api.py`` use (active records, 404 otherwise).
+``public`` means publicly traded and plays no part.
 """
 
 from django.contrib.auth.decorators import login_required
