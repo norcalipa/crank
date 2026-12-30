@@ -1,6 +1,7 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
+import {safeHttpUrl} from '../safeUrl';
 import {retryFrom, useHoldReaderBelow, useOwnCompanyRead} from './useOwnCompanyRead';
 
 export interface CompanyJob {
@@ -27,17 +28,6 @@ const isCompanyJobs = (data: unknown): data is CompanyJobs => {
     return !!jobs && typeof jobs === 'object' && Array.isArray(jobs.results)
         && (jobs.inventory === 'available' || jobs.inventory === 'unavailable');
 };
-
-/** The stored address as an `href`, only when it is an http(s) URL. */
-export function postingUrl(raw: string | undefined): string | null {
-    if (!raw) return null;
-    try {
-        const url = new URL(raw);
-        return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
-    } catch {
-        return null;
-    }
-}
 
 const amount = (value: string | number | null | undefined): number | null => {
     if (value === null || value === undefined || value === '') return null;
@@ -159,7 +149,7 @@ const JobsSection = React.forwardRef<HTMLHeadingElement, JobsSectionProps>(({
             <>
                 <ul className="list-unstyled company-jobs-list mb-0" data-testid="jobs-list">
                     {state.data.results.map(job => {
-                        const href = postingUrl(job.canonical_url);
+                        const href = safeHttpUrl(job.canonical_url);
                         return (
                             <li key={job.id} className="company-job-row" data-testid={`job-row-${job.id}`}>
                                 <strong className="company-job-title text-break">{job.title}</strong>

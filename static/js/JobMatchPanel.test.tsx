@@ -313,12 +313,31 @@ describe('JobMatchPanel', () => {
             expect(orgEl).toBeInTheDocument();
             expect(orgEl).toHaveTextContent('Acme Corp');
             expect(orgEl).toHaveTextContent('Public');
-            const link = orgEl.querySelector('a[href="https://acme.example.test"]');
+            const link = orgEl.querySelector('a[href="https://acme.example.test/"]');
             expect(link).not.toBeNull();
             const reasons = screen.getByTestId('org-reasons-7');
             expect(reasons).toHaveTextContent('Public company');
             expect(reasons).toHaveTextContent('Remote');
         });
+
+        test.each(['javascript:alert(1)', 'data:text/html,x', '/about', ''])(
+            'a ranked job with the address %p keeps its title as text, without a link (#587)', async (url) => {
+                await renderPanel('ok', { count: 1, rankedJobs: [{...sampleJobMatch, canonical_url: url}] });
+                const jobEl = screen.getByTestId('ranked-job-42');
+                expect(jobEl.querySelector('a')).toBeNull();
+                expect(within(jobEl).getByText('Senior Engineer')).toHaveClass('fw-bold');
+                expect(within(jobEl).getByText('Senior Engineer')).not.toHaveClass('job-match-name');
+                expect(jobEl).toHaveTextContent('Acme Corp');
+            });
+
+        test.each(['javascript:alert(1)', 'data:text/html,x', '/about', ''])(
+            'a ranked company with the address %p keeps its name as text, without a link (#587)', async (url) => {
+                await renderPanel('ok', { count: 1, rankedOrgs: [{...sampleOrgMatch, url}] });
+                const orgEl = screen.getByTestId('ranked-org-7');
+                expect(orgEl.querySelector('a')).toBeNull();
+                expect(within(orgEl).getByText('Acme Corp')).toHaveClass('fw-bold');
+                expect(orgEl).toHaveTextContent('Public');
+            });
 
         test('shows one labelled fit figure, never a duplicate blended score badge', async () => {
             await renderPanel('ok', { count: 1, rankedJobs: [sampleJobMatch], rankedOrgs: [sampleOrgMatch] });

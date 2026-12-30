@@ -4,6 +4,7 @@ import * as React from 'react';
 import EvidenceBadge from './evidence/EvidenceBadge';
 import {EVIDENCE_CHANGED_MARKER, EVIDENCE_STATUS_META, MATCH_TERMS, REQUIREMENT_MARKS, formatEvidenceDate, fundingRoundLabel, rtoPolicyLabel} from './labels';
 import {csrfFetch} from './priorities/csrf';
+import {safeHttpUrl} from './safeUrl';
 import {installPositionTracking, restoreResultPosition} from './workspace/position';
 import {createPoller, PollStop} from './workspace/poller';
 import {shouldAutoApplyRefresh} from './workspace/refreshRules';
@@ -1956,16 +1957,22 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                     {jobs.length > 0 && (
                         <div data-testid="ranked-job-matches" className="mb-3">
                             <h3 className="job-match-section-heading mb-2">Ranked Job Listings</h3>
-                            {jobs.map((match) => (
+                            {jobs.map((match) => {
+                                const listing = safeHttpUrl(match.canonical_url);
+                                return (
                                 <div key={match.listing_id} className="job-match-card border-bottom border-secondary pb-2 mb-2"
                                      data-testid={`ranked-job-${match.listing_id}`}>
                                     <div className="d-flex justify-content-between align-items-start gap-2">
                                         <div className="flex-grow-1 min-w-0">
-                                            <a href={match.canonical_url} target="_blank" rel="noopener noreferrer"
-                                               className="text-info fw-bold job-match-name"
-                                               aria-label={`Open listing for ${match.title} (opens in a new tab)`}>
-                                                {match.title}
-                                            </a>
+                                            {listing ? (
+                                                <a href={listing} target="_blank" rel="noopener noreferrer"
+                                                   className="text-info fw-bold job-match-name"
+                                                   aria-label={`Open listing for ${match.title} (opens in a new tab)`}>
+                                                    {match.title}
+                                                </a>
+                                            ) : (
+                                                <span className="fw-bold text-break">{match.title}</span>
+                                            )}
                                             <span className="text-muted d-block text-break">{match.employer_name}</span>
                                         </div>
                                     </div>
@@ -1991,7 +1998,8 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                                                                  companyName={match.organization_name || match.employer_name} />
                                     )}
                                 </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     )}
                     {orgs.length > 0 && (
@@ -2002,13 +2010,15 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                                     {orderNote}
                                 </p>
                             )}
-                            {orgs.map((org) => (
+                            {orgs.map((org) => {
+                                const website = safeHttpUrl(org.url);
+                                return (
                                 <div key={org.organization_id} className="job-match-card border-bottom border-secondary pb-2 mb-2"
                                      data-testid={`ranked-org-${org.organization_id}`}>
                                     <div className="d-flex justify-content-between align-items-start gap-2">
                                         <div className="flex-grow-1 min-w-0">
-                                            {org.url ? (
-                                                <a href={org.url} target="_blank" rel="noopener noreferrer"
+                                            {website ? (
+                                                <a href={website} target="_blank" rel="noopener noreferrer"
                                                    className="text-info fw-bold job-match-name"
                                                    aria-label={`Open ${org.name} (opens in a new tab)`}>
                                                     {org.name}
@@ -2034,7 +2044,8 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                                     <RequirementChips requirements={org.requirements} canRecheck={canRecheck} />
                                     <SuggestCorrectionButton organizationId={org.organization_id} companyName={org.name} />
                                 </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     )}
                 </div>

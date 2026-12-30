@@ -27,6 +27,8 @@ interface Organization {
 const realPushState = window.history.pushState;
 
 describe('OrganizationList', () => {
+    // beforeEach replaces global.URL with a stub that cannot parse addresses.
+    const NativeURL = global.URL;
     let openSuggestCompanySpy: jest.SpyInstance;
     let closeSuggestCompanySpy: jest.SpyInstance;
     // Animation frames the list schedules (showResults focuses a row from one)
@@ -2482,6 +2484,8 @@ describe('OrganizationList', () => {
             const ranked = [{id: 9, name: 'Ranked Nine', ranking: 1, avg_score: 3.1, funding_round: 'S', rto_policy: 'R',
                 profile_completeness: 1, accelerated_vesting: false, type: 'C'}];
             answerRecord(9, () => Promise.resolve(ok(record(9, 'Ranked Nine'))));
+            // The website row links only an address the real URL parses.
+            global.URL = NativeURL;
             render(<OrganizationList organizations={ranked as never} />);
 
             fireEvent.click(screen.getAllByText('Ranked Nine')[0]);
