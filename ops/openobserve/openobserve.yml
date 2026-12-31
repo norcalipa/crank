@@ -1,0 +1,217 @@
+# Copyright (c) 2024 Isaac Adams
+# Licensed under the MIT License. See LICENSE file in the project root for full license information.
+#
+# Self-hosted OpenObserve (open source edition). Applied by hand, never by a deploy workflow.
+# Runbook: docs/runbook-openobserve.md
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: openobserve-data
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openobserve-capped
+  claimRef:
+    namespace: observability
+    name: openobserve-data
+  local:
+    # A directory that exists only inside the mounted 10 GiB image.
+    path: /data/openobserve/mnt/data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: ["fats"]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openobserve-data
+  namespace: observability
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: openobserve-capped
+  volumeName: openobserve-data
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openobserve
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: openobserve
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openobserve
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openobserve
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: openobserve
+          image: public.ecr.aws/zinclabs/openobserve:v1.3.0@sha256:8a7a4e2ea1b7e5ca8b38291e16921ac6c141c2f7370ce45b00e0eb8225c048b9
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 5080
+          env:
+            - name: ZO_ROOT_USER_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: openobserve-root
+                  key: ZO_ROOT_USER_EMAIL
+            - name: ZO_ROOT_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: openobserve-root
+                  key: ZO_ROOT_USER_PASSWORD
+            - name: ZO_DATA_DIR
+              value: "/data/"
+            - name: ZO_COMPACT_DATA_RETENTION_DAYS
+              value: "30,traces:14"
+            - name: ZO_TELEMETRY
+              value: "false"
+            - name: ZO_MMDB_DISABLE_DOWNLOAD
+              value: "true"
+            - name: ZO_MODEL_PRICING_ENABLED
+              value: "false"
+            - name: ZO_REGEX_PATTERNS_SOURCE_URL
+              value: ""
+            - name: ZO_MCP_ENABLED
+              value: "false"
+            - name: ZO_SYNTHETICS_ENABLED
+              value: "false"
+            - name: ZO_SWAGGER_ENABLED
+              value: "false"
+            - name: ZO_PROMETHEUS_ENABLED
+              value: "false"
+            - name: ZO_CREATE_ORG_THROUGH_INGESTION
+              value: "false"
+            - name: ZO_USAGE_REPORTING_ENABLED
+              value: "false"
+            - name: ZO_GRPC_ADDR
+              value: "127.0.0.1"
+            - name: ZO_WEB_URL
+              value: "http://192.168.0.10:30580"
+            - name: RUST_LOG
+              value: "warn"
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "100m"
+              ephemeral-storage: "64Mi"
+            limits:
+              memory: "2Gi"
+              cpu: "1"
+              ephemeral-storage: "256Mi"
+          startupProbe:
+            httpGet: {path: /healthz, port: 5080}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz, port: 5080}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 5080}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+        - name: vitals
+          image: public.ecr.aws/zinclabs/openobserve:v1.3.0@sha256:8a7a4e2ea1b7e5ca8b38291e16921ac6c141c2f7370ce45b00e0eb8225c048b9
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              used() { df -P "$1" | awk 'NR==2 {printf "%.0f,%.0f", $3 * 1024, $4 * 1024}'; }
+              while true; do
+                if [ -n "$TOKEN" ]; then
+                  r=$(used /); d=$(used /data)
+                  m=$(awk '/^MemAvailable/ {printf "%.0f", $2 * 1024}' /proc/meminfo)
+                  l=$(cut -d' ' -f1 /proc/loadavg)
+                  printf 'user = "vitals:%s"\n' "$TOKEN" | curl -sS -m 10 -o /dev/null -K - \
+                    -H 'Content-Type: application/json' http://127.0.0.1:5080/api/default/host_vitals/_json \
+                    -d "[{\"root_used\":${r%,*},\"root_free\":${r#*,},\"telemetry_used\":${d%,*},\"telemetry_free\":${d#*,},\"mem_available\":$m,\"load1\":$l}]" || true
+                fi
+                sleep 300
+              done
+          env:
+            - name: TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openobserve-ingest
+                  key: OPENOBSERVE_INGEST_TOKEN
+                  optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              memory: "16Mi"
+              cpu: "5m"
+            limits:
+              memory: "64Mi"
+              cpu: "100m"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: openobserve-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openobserve
+  namespace: observability
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: openobserve
+  ports:
+    - name: http
+      port: 5080
+      targetPort: 5080
+      nodePort: 30580
