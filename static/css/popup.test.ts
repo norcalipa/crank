@@ -342,16 +342,6 @@ describe('company view visual review round 1 (issue #486)', () => {
         expect(block('.company-view')).toMatch(/container-name:\s*company-view/);
     });
 
-    it('lets a label wrap in its column and stacks every label/value row at 28rem or less', () => {
-        expect(block('.company-view .text-end')).toMatch(/white-space:\s*normal/);
-        const query = section.slice(section.indexOf('@container company-view (max-width: 28rem)'));
-        expect(query).toMatch(/^@container company-view \(max-width: 28rem\)/);
-        expect(block(".company-view .row > [class*='col-']", query)).toMatch(/width:\s*100%/);
-        expect(block('.company-view .row > .offset-5', query)).toMatch(/margin-left:\s*0/);
-        expect(block('.company-view .row > .text-end', query)).toMatch(/text-align:\s*left !important/);
-        expect(query).toMatch(/your-pending-correction-[\s\S]*flex-direction:\s*column/);
-    });
-
     it('hides the rankings introduction and the whole title strip while a company is open, keeping the h1 for assistive technology', () => {
         const strip = block('.homepage-container:has(.company-view) > .rankings-title-row', popupCss);
         expect(strip).toMatch(/position:\s*absolute/);
@@ -399,38 +389,11 @@ describe('company view visual review round 2 (issue #486)', () => {
         return match ? match[1] : null;
     };
 
-    it('puts the evidence link under its text whenever the view, not the viewport, is 46rem or narrower', () => {
-        const query = section.slice(section.indexOf('@container company-view (max-width: 46rem)'));
-        expect(query).toMatch(/^@container company-view \(max-width: 46rem\)/);
-        expect(block('.company-view .evidence-row-value', query)).toMatch(/display:\s*flex/);
-        expect(block('.company-view .evidence-row-value > .correction-action', query)).toMatch(/white-space:\s*normal/);
-        // The viewport rule it overrides is left where it is, above the view's section.
-        expect(popupCss.indexOf('@media (min-width: 992px) {\n    .evidence-row-value')).toBeLessThan(popupCss.indexOf('/* issue #486 company view */'));
-    });
-
-    it('keeps the stacked pending-suggestion row left-aligned against Bootstrap\'s important align-items-center', () => {
-        const query = section.slice(section.indexOf('@container company-view (max-width: 28rem)'));
-        expect(block("[data-testid^='your-pending-correction-']", query.slice(query.indexOf('Bootstrap')))).toMatch(/align-items:\s*flex-start !important/);
-    });
-
     it('sizes the name a step smaller only in the narrowest view', () => {
         expect(block('.company-view-header h2')).toMatch(/font-size:\s*1\.75rem;\s*font-weight:\s*700;/);
         const query = section.slice(section.indexOf('@container company-view (max-width: 20rem)'));
         expect(query).toMatch(/^@container company-view \(max-width: 20rem\)/);
         expect(block('.company-view .company-view-header h2', query)).toMatch(/font-size:\s*1\.5rem/);
-    });
-});
-
-describe('company view visual review round 3 (issue #486)', () => {
-    const popupCss = fs.readFileSync(path.join(__dirname, 'popup.css'), 'utf8');
-    const section = popupCss.slice(popupCss.indexOf('/* issue #486 company view */'), popupCss.indexOf('/* end issue #486 company view */'));
-
-    it('lets the label column of "Check history" give way so a date or "Never" is never broken', () => {
-        const rule = section.match(/\n\.company-view \.evidence-timestamps dl\s*\{([^}]*)\}/);
-        expect(rule).not.toBeNull();
-        expect(rule![1]).toMatch(/grid-template-columns:\s*minmax\(0,\s*max-content\)\s+max-content\s*;/);
-        // The rule it overrides stays above the view's section.
-        expect(popupCss.indexOf('.evidence-timestamps dl { display: grid')).toBeLessThan(popupCss.indexOf('/* issue #486 company view */'));
     });
 });
 
@@ -1173,10 +1136,6 @@ describe('company view header and score card (issue #619a)', () => {
 describe('company view visual review fixes (issue #619a)', () => {
     const popupCss = fs.readFileSync(path.join(__dirname, 'popup.css'), 'utf8');
 
-    it('keeps the section rules on the gutter, with a unit calc() accepts', () => {
-        expect(popupCss).toMatch(/\.company-view \.company-view-evidence \.row \{ --bs-gutter-x: 0rem; \}/);
-    });
-
     it('gives the header controls a 3:1 edge and one amber focus ring', () => {
         expect(popupCss).toMatch(/\.company-view \.company-view-back,\s*\.company-view \.company-view-header \.assistant-launcher \{\s*border-color: #64748b;/);
         expect(popupCss).toMatch(/\.company-view-back:focus-visible,\s*\.company-view \.company-view-details a:focus-visible,\s*\.company-view \.card-body \.btn:focus-visible \{\s*outline: 3px solid var\(--bs-warning\);/);
@@ -1206,5 +1165,36 @@ describe('company view visual review fixes (issue #619a)', () => {
     it('lines the fact values up whatever their labels do, and leaves score rows unlit', () => {
         expect(popupCss).toMatch(/\.company-view-cells > div \{[^}]*grid-template-rows: subgrid;/);
         expect(popupCss).toMatch(/\.popup-details-scores \.table tbody tr:hover td \{\s*background-color: transparent !important;/);
+    });
+});
+
+describe('company view lower half (issue #619b)', () => {
+    const popupCss = fs.readFileSync(path.join(__dirname, 'popup.css'), 'utf8');
+    const section = popupCss.slice(popupCss.indexOf('/* issue #486 company view */'), popupCss.indexOf('/* end issue #486 company view */'));
+    const wide = section.slice(section.indexOf('@container company-view (min-width: 46rem) {\n    .company-view .evidence-record'));
+
+    it('makes a fact one row with room: label and value, what backs them, the correction link', () => {
+        expect(wide).toMatch(/:is\(\.evidence-fact-row, \.evidence-pending-item\) \{\s*display: grid;/);
+        expect(wide).toMatch(/\.evidence-record \{\s*grid-template-columns: none;\s*grid-auto-flow: column;/);
+    });
+
+    it('labels sit above their values in the style of the fact cells', () => {
+        expect(popupCss).toMatch(/\.company-view-cells dt,\s*\.company-view \.evidence-record dt,\s*\.company-view \.evidence-fact dt \{/);
+        expect(popupCss).toMatch(/\.evidence-record dt,\s*\.evidence-fact dt \{[^}]*font-size: \.75rem;\s*font-weight: 600;/);
+    });
+
+    it('keeps the source link a 44px target and the open history from widening its row', () => {
+        expect(popupCss).toMatch(/\.evidence-source a \{[^}]*min-height: 44px;/);
+        expect(popupCss).toMatch(/\.evidence-timestamps dl \{[^}]*contain: inline-size;/);
+        expect(popupCss).toMatch(/\.evidence-timestamps dd \{[^}]*white-space: nowrap;/);
+    });
+
+    it('gives Fit and Open jobs the whole width under the score card', () => {
+        expect(section).toMatch(/\.popup-details-sections \{\s*grid-column: 1 \/ -1;/);
+    });
+
+    it('keeps a long web address to one line and an outline button edged when hovered', () => {
+        expect(section).toMatch(/\.company-view-detail--url a \{[^}]*text-overflow: ellipsis;/);
+        expect(popupCss).toMatch(/\.company-view \.company-view-header \.assistant-launcher:hover \{\s*border-color: var\(--bs-primary\);/);
     });
 });

@@ -246,23 +246,23 @@ test.describe('company view (issue #486b)', () => {
     });
 
     for (const width of [1440, 1280]) {
-        test(`an unknown evidence row is evenly spaced and no taller than its content signed out, at ${width}px (issue #574)`, async ({page}) => {
+        test(`the one row of unknown facts is evenly spaced and no taller than its content signed out, at ${width}px (issues #574 and #619b)`, async ({page}) => {
             await page.setViewportSize({width, height: 900});
             await page.goto('/');
             await opener(page).click();
             await expect(page.getByTestId('evidence-details')).toBeVisible();
-            const rows = await page.locator('[data-testid^="field-unverified-"]').evaluateAll((found) => found.map((row) => {
+            const rows = await page.locator('.evidence-unknown-row').evaluateAll((found) => found.map((row) => {
                 const box = row.getBoundingClientRect();
-                const badge = (row.querySelector('[class*="badge"]') as HTMLElement).getBoundingClientRect();
-                return {height: box.height, above: badge.top - box.top, below: box.bottom - badge.bottom};
+                const content = (row.firstElementChild as HTMLElement).getBoundingClientRect();
+                return {height: box.height, above: content.top - box.top, below: box.bottom - content.bottom};
             }));
-            expect(rows.length).toBeGreaterThan(0);
+            expect(rows).toHaveLength(1);
             for (const row of rows) {
                 // Even, clear of both dividers, and not padded out to a touch
                 // target that a row without a control does not need.
                 expect(Math.abs(row.above - row.below)).toBeLessThan(3);
                 expect(Math.min(row.above, row.below)).toBeGreaterThanOrEqual(6);
-                expect(row.height).toBeLessThan(44);
+                expect(row.height).toBeLessThanOrEqual(84);
             }
         });
     }
@@ -280,8 +280,8 @@ test.describe('company view (issue #486b)', () => {
             await expect(page.getByTestId('evidence-details')).toBeVisible();
             const gap = await page.evaluate((selector) => {
                 const above = document.querySelector(selector)!.getBoundingClientRect();
-                const badge = document.querySelector('.evidence-row [class*="badge"]')!.getBoundingClientRect();
-                return badge.top - above.bottom;
+                const label = document.querySelector('.evidence-row dt')!.getBoundingClientRect();
+                return label.top - above.bottom;
             }, introduction);
             expect(gap).toBeGreaterThanOrEqual(6);
             expect(gap).toBeLessThan(14);
@@ -365,24 +365,23 @@ test.describe('company view (issue #486b)', () => {
     });
 
     // Each evidence row, in document order, across both groups: where it and its
-    // value cell start and end, and how far the badge sits below the label.
+    // content end, and where its badge sits under its label.
     async function measureEvidenceRows(page: Page) {
         await opener(page).click();
         await expect(page.getByTestId('evidence-details')).toBeVisible();
         return page.locator('.evidence-row').evaluateAll((rows) => rows.map((row) => {
-            const centre = (box: DOMRect) => box.top + box.height / 2;
             const box = row.getBoundingClientRect();
-            const label = (row.children[0] as HTMLElement).getBoundingClientRect();
-            const value = (row.querySelector('.evidence-row-value') as HTMLElement).getBoundingClientRect();
+            const label = row.querySelector('dt')!.getBoundingClientRect();
             const badge = (row.querySelector('[class*="badge"]') as HTMLElement).getBoundingClientRect();
-            const action = row.querySelector('.correction-action');
+            const parts = [...row.children].flatMap((child) => (getComputedStyle(child).display === 'contents'
+                ? [...child.children] : [child]));
             return {
-                unknown: (row.getAttribute('data-testid') || '').startsWith('field-unverified-'),
+                unknown: row.classList.contains('evidence-unknown-row'),
                 top: box.top,
-                below: box.bottom - value.bottom,
+                height: box.height,
+                below: box.bottom - Math.max(...parts.map((part) => part.getBoundingClientRect().bottom)),
                 bottom: box.bottom,
-                labelToBadge: centre(badge) - centre(label),
-                actionHeight: action ? action.getBoundingClientRect().height : null,
+                labelToBadge: badge.top - label.bottom,
             };
         }));
     }
@@ -407,26 +406,19 @@ test.describe('company view (issue #486b)', () => {
         });
     }
 
-    test('at 375px signed out an unknown badge sits as close under its label as a badge with evidence (issue #574)', async ({page}) => {
+    test('at 375px the row of unknown facts is as tall signed in as signed out, its badge right under its label (issues #574 and #619b)', async ({page}) => {
         await page.setViewportSize({width: 375, height: 812});
         await login(page);
         await page.goto('/');
-        const signedIn = await measureEvidenceRows(page);
-        for (const row of signedIn.filter((r) => r.unknown)) {
-            // The real control keeps its touch target.
-            expect(row.actionHeight).toBeGreaterThanOrEqual(44);
-        }
+        const signedIn = (await measureEvidenceRows(page)).filter((row) => row.unknown);
         await page.context().clearCookies();
         await page.goto('/');
-        const rows = await measureEvidenceRows(page);
-        const known = rows.filter((row) => !row.unknown);
-        const unknown = rows.filter((row) => row.unknown);
-        expect(known.length).toBeGreaterThan(0);
-        expect(unknown.length).toBeGreaterThan(0);
-        for (const row of unknown) {
-            expect(Math.abs(row.labelToBadge - known[0].labelToBadge)).toBeLessThan(2);
-            expect(row.labelToBadge).toBeLessThan(28);
-        }
+        const signedOut = (await measureEvidenceRows(page)).filter((row) => row.unknown);
+        expect(signedIn).toHaveLength(1);
+        expect(signedOut).toHaveLength(1);
+        expect(Math.abs(signedIn[0].height - signedOut[0].height)).toBeLessThanOrEqual(1.5);
+        expect(signedOut[0].labelToBadge).toBeGreaterThanOrEqual(0);
+        expect(signedOut[0].labelToBadge).toBeLessThan(8);
     });
 
     // Hands out the pending list from memory and stores nothing: the POST is stubbed
@@ -780,28 +772,26 @@ test.describe('company view (issue #486b)', () => {
         }
     }
 
-    // One label/value row at a time: side by side, the label ends before the
-    // value starts; stacked, it ends above it; it never overflows its box and
-    // nothing in the row leaves the view.
+    // Every label is a term above its value: it ends above it, on the same left
+    // edge, is not clipped, and neither leaves the view (issue #619b).
     const measureRows = (page: Page) => page.evaluate(() => {
         const root = document.querySelector('[data-testid="company-view"]')!;
         const box = root.getBoundingClientRect();
         const problems: string[] = [];
         let rows = 0;
-        root.querySelectorAll('.row').forEach((row) => {
-            const label = row.querySelector(':scope > .text-end');
-            const value = label?.nextElementSibling;
-            if (!label || !value) return;
+        root.querySelectorAll('.company-view-evidence dt').forEach((label) => {
+            const value = label.nextElementSibling;
+            if (!value || !label.getClientRects().length) return;
             rows += 1;
             const l = label.getBoundingClientRect();
             const v = value.getBoundingClientRect();
-            const stacked = v.top >= l.bottom - 0.5 && Math.abs(v.left - l.left) < 2;
             const text = (label.textContent ?? '').trim();
-            if (stacked ? l.bottom > v.top + 0.5 : l.right > v.left + 0.5) problems.push(`${text} overlaps its value`);
+            if (l.bottom > v.top + 0.5) problems.push(`${text} overlaps its value`);
+            if (Math.abs(v.left - l.left) > 0.5) problems.push(`${text} is not above its value`);
             if (label.scrollWidth > label.clientWidth + 0.5) problems.push(`${text} is clipped`);
-            row.querySelectorAll('*').forEach((node) => {
+            [label, value, ...value.querySelectorAll('*')].forEach((node) => {
                 const r = node.getBoundingClientRect();
-                if (r.width > 0 && (r.right > box.right + 0.5 || r.left < box.left - 0.5)) problems.push(`${text}: a box leaves the view`);
+                if (r.width > 1 && (r.right > box.right + 0.5 || r.left < box.left - 0.5)) problems.push(`${text}: a box leaves the view`);
             });
         });
         return {rows, problems, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
@@ -1222,7 +1212,7 @@ test.describe('company view (issue #486b)', () => {
             probe.remove();
             if (!wider) broken.push(`${text.slice(0, 30)}: ${lines} lines for ${words} words`);
         }
-        const rows = [...root.querySelectorAll('.evidence-row-value')];
+        const rows = [...root.querySelectorAll('.evidence-fact-row')];
         const links = rows.map((row) => row.querySelector(':scope > .correction-action')).filter((a): a is Element => !!a);
         const beside = rows.flatMap((row) => {
             const text = row.firstElementChild;
@@ -1260,7 +1250,7 @@ test.describe('company view (issue #486b)', () => {
                 const m = await measureText(page);
                 expect(m.evidenceRows, `evidence rows (${assistant})`).toBeGreaterThan(0);
                 expect(m.broken, `${width}px, assistant ${assistant}`).toEqual([]);
-                for (const beside of m.besideWidths) expect(beside, `evidence text beside its link, ${width}px ${assistant}`).toBeGreaterThanOrEqual(200);
+                for (const beside of m.besideWidths) expect(beside, `evidence text beside its link, ${width}px ${assistant}`).toBeGreaterThanOrEqual(175);
                 for (const link of m.links) {
                     expect(link.height).toBeGreaterThanOrEqual(44);
                     expect(link.inside).toBe(true);
@@ -1314,11 +1304,9 @@ test.describe('company view (issue #486b)', () => {
                     }));
                     const reaching = [...root.querySelectorAll('.evidence-timestamps dl dt')].flatMap((dt) => {
                         const dd = dt.nextElementSibling!;
-                        const label = rectsOf(dt);
-                        const value = rectsOf(dd);
-                        const labelRight = Math.max(...label.map((r) => r.right));
-                        const valueLeft = Math.min(...value.map((r) => r.left));
-                        return labelRight > valueLeft + 0.5 ? [`${dt.textContent} reaches ${dd.textContent}`] : [];
+                        const labelBottom = Math.max(...rectsOf(dt).map((r) => r.bottom));
+                        const valueTop = Math.min(...rectsOf(dd).map((r) => r.top));
+                        return labelBottom > valueTop + 1.5 ? [`${dt.textContent} reaches ${dd.textContent}`] : [];
                     });
                     return {
                         values, reaching,
@@ -1355,15 +1343,13 @@ test.describe('company view (issue #486b)', () => {
                 const left = (el: Element) => el.getBoundingClientRect().left;
                 const heading = left(section.querySelector('h3, h4, h5, strong, [role="heading"]') ?? section.firstElementChild!);
                 return [...section.querySelectorAll('[data-testid^="your-pending-correction-"]')].map((row) => ({
-                    alignItems: getComputedStyle(row).alignItems,
-                    stacked: [...row.children].every((c, i, all) => i === 0 || c.getBoundingClientRect().top >= all[i - 1].getBoundingClientRect().bottom - 0.5),
-                    offsets: [...row.children].map((c) => Math.abs(left(c) - heading)),
+                    stacked: row.querySelector('dd')!.getBoundingClientRect().top >= row.querySelector('dt')!.getBoundingClientRect().bottom - 0.5,
+                    offsets: [...row.querySelectorAll('dt, dd')].map((c) => Math.abs(left(c) - heading)),
                 }));
             });
             expect(rows.length).toBeGreaterThan(0);
             for (const row of rows) {
                 expect(row.stacked).toBe(true);
-                expect(row.alignItems).toBe('flex-start');
                 for (const offset of row.offsets) expect(offset).toBeLessThanOrEqual(1);
             }
         });

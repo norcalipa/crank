@@ -209,7 +209,7 @@ describe('EvidenceDetails', () => {
         expect(screen.getByTestId('field-evidence-rto_policy')).toHaveTextContent('Re-check every 90 days');
         expect(screen.getByTestId('field-evidence-rto_policy')).toHaveTextContent('Location: US');
         expect(screen.getByText('fix rto_policy')).toBeInTheDocument();
-        expect(screen.getByTestId('field-unverified-funding_round')).toHaveTextContent('No accepted evidence');
+        expect(screen.getByTestId('field-unverified-funding_round')).toHaveTextContent('Funding Round');
     });
 
     test('every fact names what it covers in words, never the raw keys (issue #486, AC 19)', () => {
@@ -240,7 +240,8 @@ describe('EvidenceDetails', () => {
         expect(scoped).toHaveTextContent('Covers only Location: US');
         expect(scoped).toHaveClass('evidence-scope-limited');
         expect(scoped).not.toHaveClass('text-muted');
-        expect(screen.getByTestId('field-scope-rto_policy')).toHaveClass('text-muted');
+        // A company-wide fact says so in its history; only a limit stands in the row.
+        expect(screen.getByTestId('field-scope-rto_policy').closest('details')).not.toBeNull();
         expect(screen.getByTestId('field-scope-rto_policy')).toHaveTextContent('Company-wide');
 
         rerender(<EvidenceDetails evidence={evidence({fields: [
@@ -288,10 +289,10 @@ describe('EvidenceDetails', () => {
         ]})}/>);
         expect(screen.getByTestId('field-stale-rto_policy')).toHaveTextContent('Stale');
         expect(screen.getByTestId('field-review-rto_policy')).toHaveTextContent('Conflicting observation');
-        expect(screen.getByTestId('field-evidence-rto_policy')).toHaveTextContent('Last verified never');
+        expect(screen.getByTestId('field-evidence-rto_policy')).toHaveTextContent('Never verified');
         expect(screen.getByTestId('field-status-locations')).toHaveTextContent('Stale');
         expect(screen.queryByTestId('field-review-locations')).toBeNull();
-        expect(screen.getByTestId('field-evidence-locations')).toHaveTextContent('Last verified Jan 1, 2024');
+        expect(screen.getByTestId('field-evidence-locations')).toHaveTextContent('Verified Jan 1, 2024');
     });
 
     test('check history details lists the four timestamps', () => {

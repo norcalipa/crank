@@ -74,7 +74,7 @@ for (const [width, height] of [[1280, 800], [375, 800]] as const) {
             const pending = dialog.getByTestId('pending-review-rto_policy');
             await expect(pending).toContainText('Observed, not verified');
             await expect(pending).toContainText('Fully in office');
-            await expect(dialog.getByTestId('field-unverified-public_status')).toContainText('No accepted evidence');
+            await expect(dialog.getByTestId('field-unverified-public_status')).toContainText('Public Status');
             await expect(dialog.getByTestId('field-source-link-rto_policy')).toHaveAttribute(
                 'rel', 'noopener noreferrer nofollow');
             await expectNoHorizontalOverflow(page);

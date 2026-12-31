@@ -44,9 +44,19 @@ interface EvidenceDetailsProps {
     evidence: EvidenceData;
     renderFieldAction?: (fieldKey: string, verb?: string, joiner?: string) => React.ReactNode;
     emptyAction?: React.ReactNode;
+    // Facts about the record itself, as more cells of the list that leads with fact coverage.
+    recordFacts?: React.ReactNode;
 }
 
 const dateOrNever = (iso: string | null): string => (iso ? formatEvidenceDate(iso) : 'Never');
+
+/** One label above its value; every fact in the section is drawn this way. */
+export const EvidenceFact: React.FC<{label: string; children: React.ReactNode}> = ({label, children}) => (
+    <dl className="evidence-fact">
+        <dt>{label}</dt>
+        <dd>{children}</dd>
+    </dl>
+);
 
 const SourceText: React.FC<{field: EvidenceField}> = ({field}) => {
     const domain = field.source_domain || 'unknown source';
@@ -54,7 +64,9 @@ const SourceText: React.FC<{field: EvidenceField}> = ({field}) => {
         return (
             <a href={field.source_url} target="_blank" rel="noopener noreferrer nofollow"
                data-testid={`field-source-link-${field.field_key}`}>
-                {domain} <span className="evidence-external-note">(opens in a new tab)</span>
+                <span>{domain}</span>
+                <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                <span className="visually-hidden"> (opens in a new tab)</span>
             </a>
         );
     }
@@ -64,17 +76,28 @@ const SourceText: React.FC<{field: EvidenceField}> = ({field}) => {
 export const EvidenceSkeleton: React.FC = () => (
     <div className="evidence-skeleton" role="status" aria-busy="true" data-testid="provenance-loading">
         <span className="visually-hidden">Loading evidence…</span>
+        <div className="evidence-record" aria-hidden="true">
+            {[0, 1, 2, 3].map(index => (
+                <div key={index}>
+                    <span className="company-view-bone evidence-skeleton-label"></span>
+                    <span className="company-view-bone evidence-skeleton-value"></span>
+                </div>
+            ))}
+        </div>
         {[0, 1, 2].map(index => (
-            <div className="evidence-skeleton-row" key={index} aria-hidden="true">
-                <span className="evidence-skeleton-bar evidence-skeleton-label"></span>
-                <span className="evidence-skeleton-bar evidence-skeleton-value"></span>
+            <div className="evidence-row" key={index} aria-hidden="true">
+                <div className="evidence-fact">
+                    <span className="company-view-bone evidence-skeleton-label"></span>
+                    <span className="company-view-bone evidence-skeleton-value"></span>
+                </div>
+                <span className="company-view-bone evidence-skeleton-meta"></span>
             </div>
         ))}
     </div>
 );
 
 const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
-    evidence, renderFieldAction, emptyAction
+    evidence, renderFieldAction, emptyAction, recordFacts
 }) => {
     const fields = evidence.fields || [];
     const unverified = evidence.unverified_fields || [];
@@ -86,28 +109,27 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
         const scope = partialScopeWords(field.scope);
         return scope === null ? [] : [`${fieldKeyLabel(field.field_key)} (${scope})`];
     });
-    const action = (key: string, verb?: string, joiner?: string) =>
-        renderFieldAction ? renderFieldAction(key, verb, joiner) : null;
     return (
         <div data-testid="evidence-details">
-            <div className="evidence-coverage mt-3" data-testid="coverage-summary">
+            <dl className="evidence-record" data-testid="coverage-summary">
                 {summary && (
-                    <div className="row mb-2" data-testid="coverage-facts">
-                        <div className="col-5 text-end fw-bold">Fact coverage:</div>
-                        <div className="col-7">
+                    <div data-testid="coverage-facts">
+                        <dt>Fact coverage</dt>
+                        <dd>
                             {summary.fact_coverage} of {summary.total} tracked facts
-                            <span className="d-block small text-muted">
+                            <span className="evidence-record-note">
                                 {summary.verified} verified · {summary.stale} stale · {summary.unknown} unknown
                             </span>
-                            {partial.length > 0 && (
-                                <span className="d-block small evidence-scope-limited" data-testid="coverage-scoped">
-                                    Counted as unknown because it covers only part of the company: {partial.join('; ')}.
-                                </span>
-                            )}
-                        </div>
+                        </dd>
                     </div>
                 )}
-            </div>
+                {recordFacts}
+            </dl>
+            {summary && partial.length > 0 && (
+                <p className="small evidence-scope-limited mb-2" data-testid="coverage-scoped">
+                    Counted as unknown because it covers only part of the company: {partial.join('; ')}.
+                </p>
+            )}
             {fields.length === 0 && (
                 <div className="evidence-empty mt-2" data-testid="evidence-empty">
                     <p className="mb-2">No accepted evidence for any tracked fact. Until a source is accepted, these
@@ -117,7 +139,7 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
             )}
             {fields.length > 0 && (
                 <div className="mt-2 evidence-group" data-testid="field-evidence">
-                    <h4 className="h6 fw-semibold mt-3 mb-0">Field evidence</h4>
+                    <h4 className="h6 fw-semibold mt-3 mb-1">Field evidence</h4>
                     {fields.map(field => {
                         const key = field.field_key;
                         const status: EvidenceStatusKey = field.status || (field.stale ? 'stale' : 'verified');
@@ -129,106 +151,118 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
                                            testId={`field-status-${key}`}/>
                         );
                         return (
-                            <div className="row align-items-baseline evidence-row" key={key}
+                            <div className="evidence-row evidence-fact-row" key={key}
                                  data-testid={`field-evidence-${key}`}>
-                                <div className="col-5 text-end fw-bold">{fieldKeyLabel(key)}:</div>
-                                <div className="col-7 evidence-row-value">
-                                    <span>
-                                        <span className="evidence-value" data-testid={`field-value-${key}`}>
-                                            {field.value}
-                                        </span>{' '}
-                                        {status === 'stale'
-                                            ? <span data-testid={`field-stale-${key}`}>{badge}</span>
-                                            : badge}
-                                        {review && (
-                                            <>
-                                                {' '}
-                                                <EvidenceBadge status={review} testId={`field-review-${key}`}/>
-                                            </>
-                                        )}
-                                        <span className="text-muted small evidence-meta">
-                                            Source: <SourceText field={field}/>
+                                <EvidenceFact label={fieldKeyLabel(key)}>
+                                    <span className="evidence-value" data-testid={`field-value-${key}`}>
+                                        {field.value}
+                                    </span>{' '}
+                                    {status === 'stale'
+                                        ? <span data-testid={`field-stale-${key}`}>{badge}</span>
+                                        : badge}
+                                    {review && (
+                                        <>
+                                            {' '}
+                                            <EvidenceBadge status={review} testId={`field-review-${key}`}/>
+                                        </>
+                                    )}
+                                </EvidenceFact>
+                                <div className="evidence-row-meta">
+                                    <span className="evidence-meta evidence-source">
+                                        <span className="visually-hidden">Source: </span><SourceText field={field}/>
+                                    </span>
+                                    <span className="evidence-meta text-muted">
+                                        {field.last_verified_at ? `Verified ${formatEvidenceDate(field.last_verified_at)}` : 'Never verified'}
+                                    </span>
+                                    {field.policy_days ? (
+                                        <span className="evidence-meta evidence-recheck text-muted">Re-check every {field.policy_days} days</span>
+                                    ) : null}
+                                    {limit !== null && (
+                                        <span className="evidence-meta evidence-scope-limited" data-testid={`field-scope-${key}`}>
+                                            Covers only {limit}
                                         </span>
-                                        <span className="text-muted small evidence-meta">
-                                            Observed {formatEvidenceDate(field.observed_at)}
-                                        </span>
-                                        <span className="text-muted small evidence-meta">
-                                            <span className="text-nowrap">Last verified {field.last_verified_at ? formatEvidenceDate(field.last_verified_at) : 'never'}</span>
-                                        </span>
-                                        {field.policy_days ? (
-                                            <span className="text-muted small evidence-meta">Re-check every {field.policy_days} days</span>
-                                        ) : null}
-                                        {limit === null ? (
-                                            <span className="text-muted small evidence-meta" data-testid={`field-scope-${key}`}>
-                                                <span className="visually-hidden">Covers: </span>{COMPANY_WIDE_LABEL}
-                                            </span>
-                                        ) : (
-                                            <span className="small evidence-meta evidence-scope-limited" data-testid={`field-scope-${key}`}>
-                                                Covers only {limit}
-                                            </span>
-                                        )}
-                                        <details className="evidence-timestamps small">
-                                            <summary>
-                                                Check history<span className="visually-hidden"> for {fieldKeyLabel(key)}</span>
-                                            </summary>
-                                            <dl className="mb-0">
+                                    )}
+                                    <details className="evidence-timestamps small">
+                                        <summary>
+                                            Check history<span className="visually-hidden"> for {fieldKeyLabel(key)}</span>
+                                        </summary>
+                                        <dl className="mb-0">
+                                            <div>
+                                                <dt>Observed</dt>
+                                                <dd>{formatEvidenceDate(field.observed_at)}</dd>
+                                            </div>
+                                            {limit === null && (
+                                                <div>
+                                                    <dt>Covers</dt>
+                                                    <dd data-testid={`field-scope-${key}`}>{COMPANY_WIDE_LABEL}</dd>
+                                                </div>
+                                            )}
+                                            <div>
                                                 <dt>Last checked</dt>
                                                 <dd>{dateOrNever(field.last_checked_at)}</dd>
+                                            </div>
+                                            <div>
                                                 <dt>Last successful fetch</dt>
                                                 <dd>{dateOrNever(field.last_successful_fetch_at)}</dd>
+                                            </div>
+                                            <div>
                                                 <dt>Last changed</dt>
                                                 <dd>{dateOrNever(field.last_changed_at)}</dd>
+                                            </div>
+                                            <div>
                                                 <dt>Last verified</dt>
                                                 <dd>{dateOrNever(field.last_verified_at)}</dd>
-                                            </dl>
-                                        </details>
-                                    </span>
-                                    {action(key)}
+                                            </div>
+                                        </dl>
+                                    </details>
                                 </div>
+                                {renderFieldAction?.(key)}
                             </div>
                         );
                     })}
                 </div>
             )}
-            {/* No margin: each row's own padding spaces it, both under the empty
-                notice and under the rows with evidence, where the two groups are
-                one list and the divider between them sits like every other. */}
+            {/* The facts without evidence are one row: the same words once, not one row each. */}
             {unverified.length > 0 && (
                 <div className="evidence-group" data-testid="unverified-fields">
-                    {unverified.map(key => (
-                        <div className="row align-items-baseline evidence-row" key={key}
-                             data-testid={`field-unverified-${key}`}>
-                            <div className="col-5 text-end fw-bold">{fieldKeyLabel(key)}:</div>
-                            <div className="col-7 evidence-row-value">
-                                <span>
-                                    <EvidenceBadge status="unknown" fieldLabel={fieldKeyLabel(key)}/>{' '}
-                                    <span className="text-muted">No accepted evidence</span>
+                    <div className="evidence-row evidence-unknown-row">
+                        <EvidenceFact label="Not yet verified">
+                            <EvidenceBadge status="unknown"/>{' '}
+                            {unverified.map((key, index) => (
+                                <React.Fragment key={key}>
+                                    {index > 0 && ', '}
+                                    <span data-testid={`field-unverified-${key}`}>{fieldKeyLabel(key)}</span>
+                                </React.Fragment>
+                            ))}
+                            {fields.length > 0 && (
+                                <span className="evidence-record-note">
+                                    No source confirms {unverified.length === 1 ? 'this' : 'these'} yet.
                                 </span>
-                                {action(key, 'Suggest a value', 'for')}
-                            </div>
-                        </div>
-                    ))}
+                            )}
+                        </EvidenceFact>
+                    </div>
                 </div>
             )}
             {pending.length > 0 && (
                 <div className="mt-3" data-testid="pending-review">
                     <h4 className="h6 fw-semibold mb-2">Pending review</h4>
-                    <p className="text-muted small mb-2">
+                    <p className="text-muted small mb-1">
                         Observed but not accepted. These are not verified and do not change the facts above.
                     </p>
                     {pending.map((item, index) => (
-                        <div className="row mb-2 evidence-pending-item" key={`${item.field_key}-${index}`}
+                        <div className="evidence-row evidence-pending-item" key={`${item.field_key}-${index}`}
                              data-testid={`pending-review-${item.field_key}`}>
-                            <div className="col-5 text-end fw-bold">{fieldKeyLabel(item.field_key)}:</div>
-                            <div className="col-7">
+                            <EvidenceFact label={fieldKeyLabel(item.field_key)}>
                                 <EvidenceBadge status={item.review}/>
-                                <span className="d-block small text-muted">
+                            </EvidenceFact>
+                            <div className="evidence-row-meta">
+                                <span className="evidence-meta text-muted">
                                     Observed {formatEvidenceDate(item.observed_at)} ·{' '}
                                     {item.source_domain || 'unknown source'}
                                 </span>
-                                <span className="d-block small text-muted">Not yet reviewed</span>
+                                <span className="evidence-meta text-muted">Not yet reviewed</span>
                                 {item.observed_value && (
-                                    <span className="d-block small evidence-observed-value">
+                                    <span className="evidence-meta evidence-observed-value">
                                         Observed, not verified: “{item.observed_value}”
                                     </span>
                                 )}

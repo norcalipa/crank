@@ -69,6 +69,9 @@ export const EVIDENCE_STATUS_META: Record<EvidenceStatusKey, EvidenceStatusMeta>
     conflicted: {label: 'Conflicting observation', marker: '\u26A0\uFE0E', meaning: 'A later observation disagrees. Not verified.'},
 };
 
+// The visible words where room is short: the start of the label, which stays the accessible name.
+export const EVIDENCE_STATUS_BRIEF: Partial<Record<EvidenceStatusKey, string>> = {conflicted: 'Conflicting'};
+
 // The first mark on a requirement chip: how the requirement came out. The
 // word is the chip's spoken outcome, so a mark is never the only cue.
 export const REQUIREMENT_MARKS: Record<'match' | 'mismatch' | 'unknown', EvidenceStatusMeta> = {

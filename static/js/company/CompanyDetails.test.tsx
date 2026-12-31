@@ -350,7 +350,7 @@ describe('CompanyDetails', () => {
 
             expect(screen.getByTestId('last-updated')).toHaveTextContent(/^Unknown$/);
             expect(screen.getByTestId('added-to-catalog')).toHaveTextContent(/^Unknown$/);
-            expect(screen.getByTestId('observation-details')).toHaveTextContent('Last Observed:Unknown (Unknown)');
+            expect(screen.getByText('Last Observed').parentElement).toHaveTextContent('Last ObservedUnknown (Unknown)');
         });
     });
 
@@ -597,7 +597,7 @@ describe('CompanyDetails: fit, jobs and View jobs (issue #486, AC 15-18)', () =>
             fireEvent.click(screen.getByTestId('company-view-jobs'));
             expect(scrollIntoView).toHaveBeenCalledTimes(1);
             await settle();
-            expect(scrollIntoView).toHaveBeenCalledTimes(2);
+            expect(scrollIntoView).toHaveBeenCalledTimes(3);
             expect(scrollIntoView).toHaveBeenLastCalledWith({block: 'start'});
         });
 
@@ -650,7 +650,7 @@ describe('CompanyDetails: fit, jobs and View jobs (issue #486, AC 15-18)', () =>
             fireEvent.click(screen.getByTestId('company-view-jobs'));
             fireEvent.keyDown(window, {key: 'a'});
             await settle();
-            expect(scrollIntoView).toHaveBeenCalledTimes(2);
+            expect(scrollIntoView).toHaveBeenCalledTimes(3);
         });
 
         test('focus elsewhere: the page is not moved', async () => {
@@ -667,7 +667,7 @@ describe('CompanyDetails: fit, jobs and View jobs (issue #486, AC 15-18)', () =>
             fireEvent.click(screen.getByTestId('company-see-fit'));
             expect(scrollIntoView).toHaveBeenCalledTimes(2);
             await settle();
-            expect(scrollIntoView).toHaveBeenCalledTimes(3);
+            expect(scrollIntoView).toHaveBeenCalledTimes(4);
             view.unmount();
             const before = scrollIntoView.mock.calls.length;
             fireEvent.wheel(window);
@@ -925,18 +925,165 @@ describe('CompanyDetails: review round 1 of the top half (issue #619a)', () => {
         expect(scrollIntoView.mock.contexts[0]).toBe(heading);
     });
 
-    test('the source notes are keyed, so React has nothing to warn about', async () => {
-        show(company(1));
-        await loaded();
-        expect(screen.getByTestId('company-source-notes')).toBeInTheDocument();
-        expect(errorSpy.mock.calls.filter(call => String(call[0]).includes('unique "key" prop'))).toEqual([]);
-    });
-
     test('a ranked row with a null preset average shows zero, as its rankings row does', async () => {
         show(company(1, {avg_score: null as unknown as number}));
         await loaded();
         const card = screen.getByTestId('popup-details-score-card');
         expect(card.querySelector('.organization-score-value')).toHaveTextContent('0.00');
         expect(card.querySelector<HTMLElement>('.organization-score-bar > span')!.style.width).toBe('0%');
+    });
+});
+
+describe('CompanyDetails: the lower half (issue #619b)', () => {
+    const answer = (body: unknown) => ({ok: true, status: 200, redirected: false, json: () => Promise.resolve(body)});
+    const fact = (field_key: string, extra: Record<string, unknown> = {}) => ({
+        field_key, value: 'Remote', source_domain: 'example.com', source_url: 'https://example.com/a',
+        observed_at: '2026-01-01T00:00:00Z', scope: {}, last_checked_at: null, last_successful_fetch_at: null,
+        last_changed_at: null, last_verified_at: '2026-01-02T00:00:00Z', stale: false, policy_days: 90, ...extra,
+    });
+    const show = (payload: Record<string, unknown>, isAuthenticated = true) => {
+        const onSuggestCorrection = jest.fn();
+        mockFetch([
+            ['/api/organizations/1/scores/', reply([])],
+            ['/api/organizations/1/provenance/', reply(provenance(1, payload))],
+            ['/api/organizations/1/fit/', answer({
+                organization_id: 1, has_preferences: false, priorities_met: null, company_score: null, coverage: null,
+                requirements: [],
+            }) as unknown as Reply],
+            ['/api/organizations/1/jobs/', answer({
+                organization_id: 1, inventory: 'available', count: 0, results: [],
+            }) as unknown as Reply],
+            ['/api/company-corrections/', reply({corrections: []})],
+        ]);
+        render(<CompanyDetails organization={company(1)} isAuthenticated={isAuthenticated} onAsk={() => {}}
+                               onSuggestCorrection={onSuggestCorrection}/>);
+        return {onSuggestCorrection};
+    };
+
+    test('facts without evidence are one row, with one general control for all of them', async () => {
+        const {onSuggestCorrection} = show({
+            fields: [fact('rto_policy')], unverified_fields: ['funding_round', 'locations'],
+        });
+        await screen.findByTestId('field-evidence-rto_policy');
+        const block = screen.getByTestId('unverified-fields');
+        expect(block.querySelectorAll('.evidence-row')).toHaveLength(1);
+        expect(block).toHaveTextContent('Not yet verified? Unknown Funding Round, Locations');
+        expect(block).toHaveTextContent('No source confirms these yet.');
+        expect(within(block).queryByRole('button')).toBeNull();
+        fireEvent.click(screen.getByRole('button', {name: 'Suggest a value'}));
+        expect(onSuggestCorrection).toHaveBeenCalledWith('company_details');
+    });
+
+    test('one unknown fact is said in the singular', async () => {
+        show({fields: [fact('rto_policy')], unverified_fields: ['locations']});
+        await screen.findByTestId('field-evidence-rto_policy');
+        expect(screen.getByTestId('unverified-fields')).toHaveTextContent('No source confirms this yet.');
+    });
+
+    test('with every fact verified the general control chooses a field to correct', async () => {
+        show({fields: [fact('rto_policy')], unverified_fields: []});
+        await screen.findByTestId('field-evidence-rto_policy');
+        expect(screen.getByRole('button', {name: 'Choose a field to correct'})).toBeInTheDocument();
+    });
+
+    test('every label in the section is a term above its value', async () => {
+        show({fields: [fact('rto_policy')], unverified_fields: ['locations']}, false);
+        await screen.findByTestId('field-evidence-rto_policy');
+        const section = screen.getByTestId('provenance-section');
+        expect(section.querySelectorAll('.text-end')).toHaveLength(0);
+        const labels = Array.from(section.querySelectorAll('.evidence-record dt, .evidence-fact dt'));
+        expect(labels.map(node => node.textContent)).toEqual([
+            'Record last edited', 'Added to Catalog', 'Observed Source', 'RTO Policy', 'Not yet verified',
+        ]);
+        for (const label of labels) expect(label.nextElementSibling?.tagName).toBe('DD');
+    });
+
+    test.each([
+        [true, 'Accepted as evidence'],
+        [false, 'Not accepted evidence — shown for inspection only.'],
+    ])('the latest observation says whether it was accepted (%s), without the crawler\'s own words', async (accepted, words) => {
+        show({latest_observation: {
+            observed_domain: 'example.com', observed_at: '2026-01-01T00:00:00Z', extraction_version: 'v9-internal',
+            status: 'pending_internal', is_verified: accepted,
+        }});
+        const cell = await screen.findByTestId('observation-details');
+        expect(cell).toHaveTextContent(`example.com${words}`);
+        expect(screen.getByTestId('provenance-section')).not.toHaveTextContent('internal');
+    });
+
+    test('an observation without a domain says so', async () => {
+        show({latest_observation: {observed_domain: '', observed_at: '2026-01-01T00:00:00Z'}});
+        expect(await screen.findByTestId('observation-details')).toHaveTextContent('Unknown domain');
+    });
+
+    test('the observed date and a company-wide scope are kept in the check history', async () => {
+        show({fields: [fact('rto_policy'), fact('locations', {scope: {countries: ['US']}, source_url: null})]});
+        const whole = await screen.findByTestId('field-evidence-rto_policy');
+        const history = whole.querySelector('.evidence-timestamps') as HTMLElement;
+        expect(history).toHaveTextContent(/Observed(Jan 1, 2026|Dec 31, 2025)/);
+        expect(history).toHaveTextContent('CoversCompany-wide');
+        const limited = screen.getByTestId('field-evidence-locations');
+        expect(limited.querySelector('.evidence-timestamps')).not.toHaveTextContent('Covers');
+        expect(within(limited).getByTestId('field-scope-locations').closest('details')).toBeNull();
+    });
+
+    test('the closing bracket after "Field evidence" stays on the line with the link', async () => {
+        show({fields: [fact('rto_policy', {value: 'Elsewhere', agrees_with_displayed: false})]});
+        const note = await screen.findByTestId('profile-differs-rto_policy');
+        const link = within(note).getByRole('button', {name: 'Field evidence'});
+        expect(link.parentElement).toHaveClass('text-nowrap');
+        expect(link.parentElement).toHaveTextContent('Field evidence)');
+    });
+
+    test('a conflict at a fact shows the short word and speaks the whole one', async () => {
+        show({fields: [fact('rto_policy')], review_by_field: {rto_policy: 'conflicted'}});
+        await screen.findByTestId('field-evidence-rto_policy');
+        const badge = screen.getByTestId('company-detail-rto_policy').querySelector('.evidence-badge-conflicted')!;
+        expect(badge).toHaveTextContent('RTO Policy: \u26A0\uFE0E Conflicting observation');
+        expect(Array.from(badge.querySelectorAll('.visually-hidden'), node => node.textContent))
+            .toEqual(['RTO Policy: ', ' observation']);
+    });
+
+    test('a long web address is cut on screen and whole in its title', async () => {
+        show({});
+        await screen.findByTestId('provenance-section');
+        expect(within(screen.getByTestId('company-detail-url')).getByRole('link'))
+            .toHaveAttribute('title', 'https://company-1.example');
+    });
+
+    test('a jump to the evidence holds when the open jobs answer arrives late', async () => {
+        const scrollIntoView = jest.fn();
+        Element.prototype.scrollIntoView = scrollIntoView;
+        let release: () => void = () => {};
+        const held = new Promise<Reply>(resolve => {
+            release = () => resolve(answer({
+                organization_id: 1, inventory: 'available', count: 0, results: [],
+            }) as unknown as Reply);
+        });
+        mockFetch([
+            ['/api/organizations/1/scores/', reply([])],
+            ['/api/organizations/1/provenance/', reply(provenance(1, {
+                fields: [fact('rto_policy', {value: 'Elsewhere', agrees_with_displayed: false})],
+            }))],
+            ['/api/organizations/1/fit/', answer({
+                organization_id: 1, has_preferences: false, priorities_met: null, company_score: null, coverage: null,
+                requirements: [],
+            }) as unknown as Reply],
+            ['/api/organizations/1/jobs/', held],
+            ['/api/company-corrections/', reply({corrections: []})],
+        ]);
+        render(<CompanyDetails organization={company(1)} isAuthenticated onAsk={() => {}}
+                               onSuggestCorrection={() => {}}/>);
+        await screen.findByTestId('fit-no-priorities');
+        fireEvent.click(within(await screen.findByTestId('profile-differs-rto_policy'))
+            .getByRole('button', {name: 'Field evidence'}));
+        expect(scrollIntoView).toHaveBeenCalledTimes(1);
+        await act(async () => {
+            release();
+        });
+        await screen.findByTestId('jobs-empty');
+        expect(scrollIntoView).toHaveBeenCalledTimes(2);
+        expect(scrollIntoView.mock.contexts[1])
+            .toBe(screen.getByRole('heading', {name: 'Data Freshness & Sources'}));
     });
 });

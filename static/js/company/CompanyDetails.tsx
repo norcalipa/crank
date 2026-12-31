@@ -7,7 +7,7 @@ import {
 } from '../labels';
 import EvidenceBadge from '../evidence/EvidenceBadge';
 import EvidenceChips from '../evidence/EvidenceChips';
-import EvidenceDetails, {EvidenceSkeleton} from '../evidence/EvidenceDetails';
+import EvidenceDetails, {EvidenceFact, EvidenceSkeleton} from '../evidence/EvidenceDetails';
 import {openAssistant, setPrioritiesEditorOpen} from '../workspace/store';
 import {safeHttpUrl} from '../safeUrl';
 import {prioritiesSurface} from '../priorities/surface';
@@ -180,6 +180,7 @@ export const CompanyDetailsSkeleton: React.FC<{
                 </>
             )}
             <span className="company-view-bone company-view-bone--label"></span>
+            {!unranked && <span className="company-view-bone company-view-bone--label"></span>}
             {!unranked && Array.from({length: Math.max(1, dimensions)}, (_, index) => (
                 <span className="company-view-bone company-view-bone--row" key={index}></span>
             ))}
@@ -312,7 +313,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         return (
             <>
                 {' '}
-                <EvidenceBadge status={conflicted ? 'conflicted' : status} fieldLabel={fieldKeyLabel(key)}
+                <EvidenceBadge brief status={conflicted ? 'conflicted' : status} fieldLabel={fieldKeyLabel(key)}
                                lastVerifiedAt={conflicted ? undefined : agreeing?.last_verified_at}/>
             </>
         );
@@ -332,11 +333,73 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         return (
             <p key={key} className="company-score-note" data-testid={`profile-differs-${key}`}>
                 {fieldKeyLabel(key)}: {limit ?? `source says “${clip(row.value)}”`} (see{' '}
-                <button type="button" className="company-view-note-link"
-                        onClick={() => jumpTo(freshnessHeadingRef.current)}>
-                    Field evidence
-                </button>)
+                <span className="text-nowrap">
+                    <button type="button" className="company-view-note-link"
+                            onClick={() => jumpTo(freshnessHeadingRef.current)}>
+                        Field evidence
+                    </button>)
+                </span>
             </p>
+        );
+    };
+
+    // When the record changed and where the latest crawl came from. The crawler's
+    // own version and status words are not for readers.
+    const recordFacts = (record: NonNullable<typeof provenance>) => {
+        const observed = record.latest_observation;
+        return (
+            <>
+                <div>
+                    <dt>Record last edited</dt>
+                    <dd>
+                        <span data-testid="last-updated">
+                            {record.organization_modified
+                                ? `${formatRelativeTime(record.organization_modified)} (${formatDate(record.organization_modified)})`
+                                : 'Unknown'}
+                        </span>
+                        <span className="evidence-record-note" data-testid="last-updated-note">
+                            Editing the record does not re-verify facts.
+                        </span>
+                    </dd>
+                </div>
+                <div>
+                    <dt>Added to Catalog</dt>
+                    <dd data-testid="added-to-catalog">{formatDate(record.organization_created)}</dd>
+                </div>
+                {observed ? (
+                    <>
+                        <div className="evidence-record-wide" data-testid="observation-details">
+                            <dt>Observed Source</dt>
+                            <dd>
+                                {observed.observed_domain || 'Unknown domain'}
+                                {observed.is_verified === true && (
+                                    <span className="evidence-record-note">Accepted as evidence</span>
+                                )}
+                                {observed.is_verified === false && (
+                                    <span className="evidence-record-note" data-testid="observation-not-verified">
+                                        Not accepted evidence — shown for inspection only.
+                                    </span>
+                                )}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Last Observed</dt>
+                            <dd>
+                                {formatRelativeTime(observed.observed_at)}{' '}
+                                ({formatDate(observed.observed_at)})
+                            </dd>
+                        </div>
+                    </>
+                ) : (
+                    <div className="evidence-record-wide">
+                        <dt>Observed Source</dt>
+                        <dd data-testid="no-observation">
+                            No crawl observations recorded.
+                            {(record.fields?.length ?? 0) === 0 && ' Data is curated from submitted reviews.'}
+                        </dd>
+                    </div>
+                )}
+            </>
         );
     };
 
@@ -375,7 +438,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     };
 
     const detail = (key: string, label: string, icon: string, value: React.ReactNode, badges?: React.ReactNode) => (
-        <li className="company-view-detail" data-testid={`company-detail-${key}`}>
+        <li className={`company-view-detail company-view-detail--${key}`} data-testid={`company-detail-${key}`}>
             <i className={`fa-solid ${icon}`} aria-hidden="true"></i>
             <span className="visually-hidden">{label}: </span>
             <span className="company-view-detail-value">{value}</span>
@@ -409,7 +472,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                             profileFieldBadges('rto_policy', rtoPolicy))}
                         {organization.url && detail('url', 'Website', 'fa-link',
                             website
-                                ? <a href={website} target="_blank" rel="noopener noreferrer">{organization.url.replace(/^https:\/\//i, '').replace(/\/$/, '')}</a>
+                                ? <a href={website} title={organization.url} target="_blank" rel="noopener noreferrer">{organization.url.replace(/^https:\/\//i, '').replace(/\/$/, '')}</a>
                                 : organization.url)}
                     </ul>
                     <div className="company-view-chips" data-testid="company-view-chips">
@@ -523,7 +586,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                             </div>
                         )}
                         {type && (
-                            <div data-testid="company-cell-type">
+                            <div className="company-view-cell--wide" data-testid="company-cell-type">
                                 <dt>Type</dt>
                                 <dd>{type}</dd>
                             </div>
@@ -532,131 +595,75 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                     {sourceNotes.some(Boolean) && (
                         <div className="company-view-source-notes" data-testid="company-source-notes">{sourceNotes}</div>
                     )}
-                    {isAuthenticated && (
-                        <>
-                            <FitSection ref={fitHeadingRef} organizationId={organization.id} name={organization.name}
-                                        isAuthenticated={isAuthenticated} signInUrl={signInUrl} onEditPriorities={editPriorities}
-                                        onSettled={keepJumpHeadingInView}/>
-                            <JobsSection ref={jobsHeadingRef} organizationId={organization.id} name={organization.name}
-                                         isAuthenticated={isAuthenticated} signInUrl={signInUrl}/>
-                        </>
-                    )}
                 </div>
+                {isAuthenticated && (
+                    <div className="popup-details-sections">
+                        <FitSection ref={fitHeadingRef} organizationId={organization.id} name={organization.name}
+                                    isAuthenticated={isAuthenticated} signInUrl={signInUrl} onEditPriorities={editPriorities}
+                                    onSettled={keepJumpHeadingInView}/>
+                        <JobsSection ref={jobsHeadingRef} organizationId={organization.id} name={organization.name}
+                                     isAuthenticated={isAuthenticated} signInUrl={signInUrl}
+                                     onSettled={keepJumpHeadingInView}/>
+                    </div>
+                )}
             </div>
 
             {/* Data Provenance & Freshness Section */}
-            <div className="row company-view-evidence">
-                <div className="col-12">
-                    <h3 ref={freshnessHeadingRef} tabIndex={-1} className="h5 mb-2 company-jump-heading">Data Freshness & Sources</h3>
-                    {provenanceLoading ? (
-                        <EvidenceSkeleton/>
-                    ) : provenance ? (
-                        <div data-testid="provenance-section">
-                            <div className="row mb-2">
-                                <div className="col-5 text-end fw-bold">Record last edited:</div>
-                                <div className="col-7">
-                                    <span data-testid="last-updated">
-                                        {provenance.organization_modified
-                                            ? `${formatRelativeTime(provenance.organization_modified)} (${formatDate(provenance.organization_modified)})`
-                                            : 'Unknown'}
-                                    </span>
-                                    <span className="d-block small text-muted" data-testid="last-updated-note">
-                                        Editing the record does not re-verify facts.
-                                    </span>
-                                </div>
+            <div className="company-view-evidence">
+                <h3 ref={freshnessHeadingRef} tabIndex={-1} className="h5 mb-2 company-jump-heading">Data Freshness & Sources</h3>
+                {provenanceLoading ? (
+                    <EvidenceSkeleton/>
+                ) : provenance ? (
+                    <div data-testid="provenance-section">
+                        <EvidenceDetails
+                            evidence={provenance}
+                            renderFieldAction={fieldCorrectionButton}
+                            emptyAction={emptyAction}
+                            recordFacts={recordFacts(provenance)}
+                        />
+                        {isAuthenticated && (provenance.fields?.length ?? 0) > 0 && (
+                            <div className="mt-3 pt-3 border-top" data-testid="correction-action">
+                                <button type="button"
+                                        className="btn btn-sm btn-outline-light"
+                                        data-testid="suggest-correction-link"
+                                        onClick={() => onSuggestCorrection('company_details')}>
+                                    <i className="fa-solid fa-pen-to-square me-1" aria-hidden="true"></i>
+                                    {/* The one control for every fact without a link of its own. */}
+                                    {(provenance.unverified_fields?.length ?? 0) > 0
+                                        ? 'Suggest a value' : 'Choose a field to correct'}
+                                </button>
                             </div>
-                            <div className="row mb-2">
-                                <div className="col-5 text-end fw-bold">Added to Catalog:</div>
-                                <div className="col-7" data-testid="added-to-catalog">
-                                    {formatDate(provenance.organization_created)}
-                                </div>
-                            </div>
-                            {provenance.latest_observation ? (
-                                <div data-testid="observation-details">
-                                    <div className="row mb-2">
-                                        <div className="col-5 text-end fw-bold">Observed Source:</div>
-                                        <div className="col-7">
-                                            {provenance.latest_observation.observed_domain || 'Unknown domain'}
-                                        </div>
-                                    </div>
-                                    <div className="row mb-2">
-                                        <div className="col-5 text-end fw-bold">Last Observed:</div>
-                                        <div className="col-7">
-                                            {formatRelativeTime(provenance.latest_observation.observed_at)}{' '}
-                                            ({formatDate(provenance.latest_observation.observed_at)})
-                                        </div>
-                                    </div>
-                                    <div className="row mb-2">
-                                        <div className="col-5 text-end fw-bold">Extraction Version:</div>
-                                        <div className="col-7">{provenance.latest_observation.extraction_version || 'Unknown'}</div>
-                                    </div>
-                                    <div className="row mb-2">
-                                        <div className="col-5 text-end fw-bold">Observation Status:</div>
-                                        <div className="col-7">{provenance.latest_observation.status || 'Unknown'}</div>
-                                    </div>
-                                    {provenance.latest_observation.is_verified === false && (
-                                        <div className="row mb-2">
-                                            <div className="col-5 text-end fw-bold">Verification:</div>
-                                            <div className="col-7 text-muted" data-testid="observation-not-verified">
-                                                Not accepted evidence — shown for inspection only.
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            ) : (
-                                <div className="row mb-2">
-                                    <p className="col-7 offset-5 text-muted small mb-0" data-testid="no-observation">
-                                        No crawl observations recorded.
-                                        {(provenance.fields?.length ?? 0) === 0 && ' Data is curated from submitted reviews.'}
-                                    </p>
-                                </div>
-                            )}
-                            <EvidenceDetails
-                                evidence={provenance}
-                                renderFieldAction={fieldCorrectionButton}
-                                emptyAction={emptyAction}
-                            />
-                            {isAuthenticated && (provenance.fields?.length ?? 0) > 0 && (
-                                <div className="mt-3 pt-3 border-top" data-testid="correction-action">
-                                    <button type="button"
-                                            className="btn btn-sm btn-outline-light"
-                                            data-testid="suggest-correction-link"
-                                            onClick={() => onSuggestCorrection('company_details')}>
-                                        <i className="fa-solid fa-pen-to-square me-1" aria-hidden="true"></i>
-                                        Choose a field to correct
-                                    </button>
-                                </div>
-                            )}
-                            {isAuthenticated && pendingCorrections.length > 0 && (
-                                <div className="mt-3" data-testid="your-pending-corrections">
-                                    <h4 className="h6 fw-semibold mb-2">Your pending suggestions</h4>
-                                    <ul className="list-unstyled small mb-0">
-                                        {pendingCorrections.map(item => (
-                                            <li key={item.id} className="d-flex flex-wrap align-items-center gap-2 mb-1"
-                                                data-testid={`your-pending-correction-${item.id}`}>
-                                                <span className="fw-bold">{fieldKeyLabel(item.field_key)}:</span>
-                                                <span>{item.proposed_value}</span>
+                        )}
+                        {isAuthenticated && pendingCorrections.length > 0 && (
+                            <div className="mt-3" data-testid="your-pending-corrections">
+                                <h4 className="h6 fw-semibold mb-1">Your pending suggestions</h4>
+                                <ul className="list-unstyled mb-0">
+                                    {pendingCorrections.map(item => (
+                                        <li key={item.id} className="evidence-row"
+                                            data-testid={`your-pending-correction-${item.id}`}>
+                                            <EvidenceFact label={fieldKeyLabel(item.field_key)}>
+                                                <span>{item.proposed_value}</span>{' '}
                                                 <EvidenceBadge status="pending"/>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-                            )}
-                        </div>
-                    ) : (
-                        <div className="alert alert-warning evidence-unavailable mb-0" role="alert" data-testid="provenance-unavailable">
-                            <p className="mb-2">Evidence unavailable — try again</p>
-                            <button type="button" ref={retryRef} className="btn btn-outline-light evidence-retry"
-                                    data-testid="provenance-retry"
-                                    onClick={() => {
-                                        freshnessHeadingRef.current?.focus({preventScroll: true});
-                                        retryProvenance();
-                                    }}>
-                                Retry
-                            </button>
-                        </div>
-                    )}
-                </div>
+                                            </EvidenceFact>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                    </div>
+                ) : (
+                    <div className="alert alert-warning evidence-unavailable mb-0" role="alert" data-testid="provenance-unavailable">
+                        <p className="mb-2">Evidence unavailable — try again</p>
+                        <button type="button" ref={retryRef} className="btn btn-outline-light evidence-retry"
+                                data-testid="provenance-retry"
+                                onClick={() => {
+                                    freshnessHeadingRef.current!.focus({preventScroll: true});
+                                    retryProvenance();
+                                }}>
+                            Retry
+                        </button>
+                    </div>
+                )}
             </div>
         </div>
     );
