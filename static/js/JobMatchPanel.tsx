@@ -1223,6 +1223,8 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
     // When the ranked list was last read: null until a ranked read succeeds.
     const [lastLoadedAt, setLastLoadedAt] = React.useState<string | null>(null);
     const listReadRef = React.useRef(false);
+    // Priorities revision when the ranked list was last successfully read (#624).
+    const listReadPrioritiesRevRef = React.useRef<number | null>(null);
     // Bumped whenever a read settles, so focus can be put back (below).
     const [settled, setSettled] = React.useState(0);
     // The session ended under a read (a redirect or a 401): the signed-out card
@@ -1256,6 +1258,7 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
         setRefreshFailed(false);
         setLastLoadedAt(null);
         listReadRef.current = false;
+        listReadPrioritiesRevRef.current = null;
         setEmptyState(null);
         setMatchCount(0);
         setRankedMatches(null);
@@ -1324,14 +1327,21 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             // if a prerequisite state was shown and prerequisites are now met,
             // leave the stale prerequisite text for the error card (#624).
             if (!rankedRes.ok) {
+                if (mode !== 'read' && hasResultsRef.current) {
+                    throw new Error(REFRESH_FAILED_MESSAGE);
+                }
                 const canKeepOnScreen = hasResultsRef.current
                     ? (hasShownList()
                         || (hasShownCount() && (statusData.state === 'ok' || PREREQUISITE_STATES.has(statusData.state)))
                         || PREREQUISITE_STATES.has(statusData.state)
-                        || (emptyStateRef.current?.state === 'no_matches' && statusData.state === 'no_matches' && listReadRef.current))
+                        || (emptyStateRef.current?.state === statusData.state
+                            && listReadRef.current
+                            && listReadPrioritiesRevRef.current === getWorkspaceSnapshot().prioritiesRevision))
                     : PREREQUISITE_STATES.has(statusData.state);
                 if (!canKeepOnScreen) {
-                    resetShownState();
+                    if (request.isLatest()) {
+                        resetShownState();
+                    }
                     throw new Error(LOAD_FAILED_MESSAGE);
                 }
             }
@@ -1350,7 +1360,6 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                 return;
             }
             if (rankedData === null && hasResultsRef.current) {
-                anchorRef.current = captureAnchor();
                 setEmptyState(statusData);
                 setPollSeconds(statusData.poll_after_seconds);
                 if (hasShownCount() && PREREQUISITE_STATES.has(statusData.state)) {
@@ -1454,6 +1463,7 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             if (rankedData !== null) {
                 setLastLoadedAt(new Date().toISOString());
                 listReadRef.current = true;
+                listReadPrioritiesRevRef.current = getWorkspaceSnapshot().prioritiesRevision;
             }
             setRefreshRunning(false);
             // Only a prerequisite state gets here without a ranked answer: the

@@ -646,6 +646,66 @@ describe('holding the reader\u2019s row and one message (visual review, round 1)
         expect(scrollBy).toHaveBeenCalledTimes(1);
     });
 
+    test('a failed Refresh results press does not hold a stale scroll position for a later poll (#624)', async () => {
+        const server = await withNotice();
+        const scrollBy = mockRows();
+        const origFetch = global.fetch as jest.Mock;
+        const impl = origFetch.getMockImplementation()!;
+        origFetch.mockImplementation((url: string) => (url.includes('/api/job-matches/ranked/')
+            ? Promise.resolve(json({}, 503))
+            : impl(url)));
+        await press();
+        expect(await screen.findByTestId('refresh-failed-notice')).toBeInTheDocument();
+        scrollBy.mockClear();
+
+        server.generation = 3;
+        await advance(POLL);
+        expect(scrollBy).not.toHaveBeenCalled();
+    });
+
+    test('a background poll whose ranked read fails keeps no_matches instead of showing the error card (#624)', async () => {
+        const server = makeServer(1);
+        server.jobs[1] = [];
+        let pollFailed = false;
+        global.fetch = jest.fn().mockImplementation((url: string) => {
+            if (url.includes('/api/job-matches/revision/')) {
+                return Promise.resolve(server.revision());
+            }
+            if (url.includes('/api/job-matches/status/')) {
+                return Promise.resolve(json({
+                    state: pollFailed ? 'ok' : 'no_matches',
+                    title: 'Test', message: 'Test', actions: [],
+                    result_generation: server.generation,
+                    poll_after_seconds: 60,
+                }));
+            }
+            if (url.includes('/api/job-matches/ranked/')) {
+                return Promise.resolve(pollFailed
+                    ? json({}, 503)
+                    : json({job_matches: [], organization_matches: []}));
+            }
+            return Promise.resolve(json({count: 0, next: null, previous: null, results: []}));
+        });
+        render(<JobMatchPanel/>);
+        await advance(0);
+        expect(screen.getByTestId('empty-state-no_matches')).toBeInTheDocument();
+
+        // Trigger a background poll (mode='auto') via tab return with a newer generation.
+        visibility = 'hidden';
+        act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+        await advance(15_000);
+        pollFailed = true;
+        server.generation = 2;
+        visibility = 'visible';
+        act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+        await advance(0);
+        await advance(0);
+
+        expect(screen.getByTestId('refresh-failed-notice')).toBeInTheDocument();
+        expect(screen.getByTestId('empty-state-no_matches')).toBeInTheDocument();
+        expect(screen.queryByTestId('job-match-error')).toBeNull();
+    });
+
     test('the header refresh with the notice up holds the row too', async () => {
         await withNotice();
         const scrollBy = mockRows();

@@ -623,21 +623,24 @@ describe('JobMatchPanel', () => {
             expect(screen.getByTestId('refresh-failed-notice')).toHaveTextContent('Couldn’t load your matches.');
         });
 
-        test('a failed ranked read over an existing list applies the fresh status while keeping the list (#624)', async () => {
+        test.each([
+            ['jobs', [sampleJobMatch], [], 'ranked-job-42'],
+            ['organization-only', [], [sampleOrgMatch], 'ranked-org-7'],
+        ])('a failed ranked read over an existing %s list applies the fresh status while keeping the list (#624)', async (_label, jobs, orgs, cardTestId) => {
             let failing = false;
             (global.fetch as jest.Mock).mockImplementation((url: string) => {
                 if (url.includes('/ranked/')) {
-                    return Promise.resolve(failing ? jsonResponse({}, 503) : jsonResponse(rankedPayload([sampleJobMatch])));
+                    return Promise.resolve(failing ? jsonResponse({}, 503) : jsonResponse(rankedPayload(jobs, orgs)));
                 }
                 if (url.includes('/status/')) {
                     return Promise.resolve(jsonResponse(failing
                         ? statusPayload('partial_coverage', {coverage: {enabled_sources: 3, failing_sources: 1}})
                         : statusPayload('ok')));
                 }
-                return Promise.resolve(jsonResponse(matchPayload(1, [sampleJobMatch])));
+                return Promise.resolve(jsonResponse(matchPayload(jobs.length || orgs.length, jobs)));
             });
             render(<JobMatchPanel/>);
-            expect(await screen.findByTestId('ranked-job-42')).toBeInTheDocument();
+            expect(await screen.findByTestId(cardTestId)).toBeInTheDocument();
 
             failing = true;
             fireEvent.click(screen.getByTestId('job-match-refresh'));
@@ -645,8 +648,161 @@ describe('JobMatchPanel', () => {
             const notice = await screen.findByTestId('refresh-failed-notice');
             expect(notice).toHaveTextContent('Couldn’t refresh.');
             expect(notice).toHaveTextContent('1 of 3 job sources aren’t returning listings.');
-            expect(screen.getByTestId('ranked-job-42')).toBeInTheDocument();
+            expect(screen.getByTestId(cardTestId)).toBeInTheDocument();
             expect(screen.queryByTestId('job-match-error')).toBeNull();
+        });
+
+        test.each([
+            ['no_matches', {}],
+            ['partial_coverage', {coverage: {enabled_sources: 3, failing_sources: 1}}],
+        ])('a failed ranked read keeps %s only until priorities change, then shows the error card with empty announcement (#624)', async (state, overrides) => {
+            let failing = false;
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) {
+                    return Promise.resolve(failing ? jsonResponse({}, 503) : jsonResponse(rankedPayload([], [])));
+                }
+                if (url.includes('/status/')) {
+                    return Promise.resolve(jsonResponse(statusPayload(state, overrides)));
+                }
+                return Promise.resolve(jsonResponse(matchPayload(0, [])));
+            });
+            render(<JobMatchPanel/>);
+            expect(await screen.findByTestId(`empty-state-${state}`)).toBeInTheDocument();
+
+            // Plain refresh without a priorities change keeps the verified view.
+            failing = true;
+            fireEvent.click(screen.getByTestId('job-match-refresh'));
+            expect(await screen.findByTestId('refresh-failed-notice')).toBeInTheDocument();
+            expect(screen.getByTestId(`empty-state-${state}`)).toBeInTheDocument();
+            expect(screen.queryByTestId('job-match-error')).toBeNull();
+
+            // Saving priorities invalidates the verified view: show the error card.
+            act(() => {
+                setPrioritiesRevision((getWorkspaceSnapshot().prioritiesRevision ?? 0) + 1);
+            });
+            expect(await screen.findByTestId('job-match-error')).toBeInTheDocument();
+            expect(screen.queryByTestId(`empty-state-${state}`)).toBeNull();
+            expect(screen.getByTestId('read-announcement')).toBeEmptyDOMElement();
+        });
+
+        test('a count-only view moving to a prerequisite status on failed ranked read resets the stored count and revision (#624)', async () => {
+            let moving = false;
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) {
+                    return Promise.resolve(moving ? jsonResponse({}, 503) : jsonResponse(rankedPayload([], [])));
+                }
+                if (url.includes('/status/')) {
+                    return Promise.resolve(jsonResponse(moving
+                        ? statusPayload('crawl_running', {actions: []})
+                        : statusPayload('ok', {result_generation: 1})));
+                }
+                return Promise.resolve(jsonResponse(matchPayload(moving ? 0 : 3, moving ? [] : [{
+                    ...sampleJobMatch,
+                    revision: {result_generation: 1, generated_at: '2026-12-30T10:00:00Z'},
+                }])));
+            });
+            render(<JobMatchPanel/>);
+            expect(await screen.findByText(/ready to review/i)).toBeInTheDocument();
+
+            moving = true;
+            fireEvent.click(screen.getByTestId('job-match-refresh'));
+
+            expect(await screen.findByTestId('empty-state-crawl_running')).toBeInTheDocument();
+            expect(screen.queryByText(/ready to review/i)).toBeNull();
+            expect(screen.getByTestId('refresh-failed-notice')).not.toHaveTextContent('This count is from');
+
+            // Moving back to ok with a failed ranked read should NOT resurrect the old count.
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) return Promise.resolve(jsonResponse({}, 503));
+                if (url.includes('/status/')) return Promise.resolve(jsonResponse(statusPayload('ok', {result_generation: 2})));
+                return Promise.resolve(jsonResponse(matchPayload(0, [])));
+            });
+            fireEvent.click(screen.getByTestId('job-match-refresh'));
+            expect(await screen.findByTestId('job-match-error')).toBeInTheDocument();
+            expect(screen.getByTestId('read-announcement')).toBeEmptyDOMElement();
+        });
+
+        test('a failed ranked read between prerequisite statuses moves focus to the heading when Refresh leaves (#624)', async () => {
+            let currentState = 'crawl_running';
+            let actions = ['retry'];
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) return Promise.resolve(jsonResponse({}, 503));
+                if (url.includes('/status/')) return Promise.resolve(jsonResponse(statusPayload(currentState, {actions})));
+                return Promise.resolve(jsonResponse(matchPayload(0, [])));
+            });
+            render(<JobMatchPanel/>);
+            const refreshAction = await screen.findByRole('button', {name: 'Refresh'});
+            refreshAction.focus();
+
+            currentState = 'no_preferences';
+            actions = [];
+            fireEvent.click(refreshAction);
+
+            expect(await screen.findByTestId('empty-state-no_preferences')).toBeInTheDocument();
+            expect(screen.queryByRole('button', {name: 'Refresh'})).toBeNull();
+            await waitFor(() => expect(document.getElementById('job-match-panel-title')).toHaveFocus());
+        });
+
+        test('a failed ranked read applies poll_after_seconds from the fresh status (#624)', async () => {
+            jest.useFakeTimers();
+            const prevVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+            Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+            try {
+                let failing = false;
+                (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                    if (url.includes('/api/job-matches/revision/')) {
+                        return Promise.resolve(jsonResponse({
+                            result_generation: 1, pending: false, stale: false,
+                            preference_revision: 1, generated_at: null, poll_after_seconds: 120,
+                        }));
+                    }
+                    if (url.includes('/ranked/')) {
+                        return Promise.resolve(failing
+                            ? jsonResponse({}, 503)
+                            : jsonResponse(rankedPayload([{
+                                ...sampleJobMatch,
+                                revision: {result_generation: 1, generated_at: '2026-12-30T10:00:00Z'},
+                            }])));
+                    }
+                    if (url.includes('/status/')) {
+                        return Promise.resolve(jsonResponse(statusPayload('ok', {
+                            result_generation: 1,
+                            poll_after_seconds: failing ? 120 : null,
+                        })));
+                    }
+                    return Promise.resolve(jsonResponse(matchPayload(1, [{
+                        ...sampleJobMatch,
+                        revision: {result_generation: 1, generated_at: '2026-12-30T10:00:00Z'},
+                    }])));
+                });
+                render(<JobMatchPanel/>);
+                await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+                expect(screen.getByTestId('ranked-job-42')).toBeInTheDocument();
+
+                const revCalls = () => (global.fetch as jest.Mock).mock.calls
+                    .filter(([url]) => String(url).includes('/api/job-matches/revision/')).length;
+                expect(revCalls()).toBe(0);
+
+                failing = true;
+                await act(async () => {
+                    fireEvent.click(screen.getByTestId('job-match-refresh'));
+                });
+                await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+                expect(screen.getByTestId('refresh-failed-notice')).toBeInTheDocument();
+
+                // Poller should wait 120s (not default 60s) before its first poll.
+                await act(async () => { await jest.advanceTimersByTimeAsync(60_000); });
+                expect(revCalls()).toBe(0);
+                await act(async () => { await jest.advanceTimersByTimeAsync(60_000); });
+                expect(revCalls()).toBe(1);
+            } finally {
+                if (prevVisibility) {
+                    Object.defineProperty(document, 'visibilityState', prevVisibility);
+                } else {
+                    delete (document as unknown as Record<string, unknown>).visibilityState;
+                }
+                jest.useRealTimers();
+            }
         });
 
         test('a rejected ranked fetch shows the error card', async () => {
