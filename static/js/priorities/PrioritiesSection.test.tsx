@@ -1168,6 +1168,24 @@ describe('PrioritiesSection', () => {
             await waitFor(() => expect(screen.getByRole('button', {name: 'Reset priorities'})).toHaveFocus());
         });
 
+        test('a failed reset is reported even when the draft already had a field error', async () => {
+            mockFetch({
+                '/api/agent/preferences/propose/': () => json({error: {type: 'invalid_request', message: 'bad',
+                    field_errors: {'compensation.minimum_salary': ['Must be a whole number.']}}}, 400),
+                '/api/agent/preferences/reset/': () => json({error: {type: 'server', message: 'nope'}}, 500),
+                '/api/agent/preferences/': () => json(snapshotBody(2, [chip])),
+            });
+            render(<PrioritiesSection variant="main" authenticated/>);
+            const form = await openEditor();
+            fireEvent.change(within(form).getByLabelText('Minimum base salary'), {target: {value: '12'}});
+            fireEvent.click(screen.getByRole('button', {name: 'Review changes'}));
+            expect(await screen.findByTestId('priorities-form-error')).toHaveTextContent('Fix 1 field');
+            fireEvent.click(screen.getByRole('button', {name: 'Reset priorities'}));
+            fireEvent.click(within(screen.getByRole('group', {name: 'Confirm reset'})).getByRole('button', {name: 'Reset priorities'}));
+            await waitFor(() => expect(screen.getByRole('form', {name: 'Edit priorities'})).toHaveTextContent('nope'));
+            expect(screen.queryByText(/Fix 1 field/)).not.toBeInTheDocument();
+        });
+
         test('the summary follows a save made elsewhere on the page', async () => {
             let chips: unknown[] = [chip];
             mockFetch({'/api/agent/preferences/': () => json(snapshotBody(chips.length + 1, chips))});

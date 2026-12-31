@@ -394,6 +394,34 @@ class CommittedGenerationReadGateTests(TestCase):
         payload = self.client.get("/api/job-matches/ranked/").json()
         self.assertEqual([match["currency"] for match in payload["job_matches"]], [None])
 
+    def test_stored_salary_amount_is_not_given_a_currency_it_was_not_matched_with(self):
+        from crank.services.match_recompute import recompute_user
+
+        self.pref.preferences = {
+            "work_location": {"modes": ["remote"]},
+            "compensation": {"currency": "USD", "minimum_salary": 100000},
+        }
+        self.pref.save()
+        JobListing.all_objects.filter(pk=self.listing.pk).update(
+            compensation_min=985000, compensation_currency="usd",
+        )
+        recompute_user(self.owner, reason="preference")
+        self.client.force_login(self.owner)
+
+        def currencies():
+            with override_settings(MATCH_RESULTS_READ_ENABLED=True):
+                payload = self.client.get("/api/job-matches/ranked/").json()
+            return [match["currency"] for match in payload["job_matches"]]
+
+        self.assertEqual(currencies(), ["USD"])
+        # Re-published in another currency: the stored 985,000 is not CAD.
+        JobListing.all_objects.filter(pk=self.listing.pk).update(
+            compensation_min=1200000, compensation_currency="cad",
+        )
+        self.assertEqual(currencies(), [None])
+        JobListing.all_objects.filter(pk=self.listing.pk).update(compensation_min=None)
+        self.assertEqual(currencies(), [None])
+
     def test_dismissed_row_is_hidden_from_committed_reads(self):
         from crank.services.match_recompute import recompute_user
 

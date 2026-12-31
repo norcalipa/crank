@@ -75,6 +75,73 @@ describe('workspace mount', () => {
         return host;
     }
 
+    describe('going back to the matches on a phone (issue #619)', () => {
+        const record = (visibility: string, key = 'alice') => window.sessionStorage.setItem('crank:workspace:v1', JSON.stringify({
+            v: 1, account: {status: 'authenticated', key}, visibility, context: {}, savedAt: 0,
+        }));
+        const loadedBy = (type: string) => {
+            window.performance.getEntriesByType = jest.fn(() => [{type}]) as never;
+        };
+        const original = window.performance.getEntriesByType;
+        const load = async (hash = '') => {
+            window.history.replaceState({}, '', `/chat/${hash}`);
+            // The mount decides synchronously; the panel itself is not under test.
+            jest.doMock('./WorkspaceShell', () => ({__esModule: true, default: () => null}));
+            mountPinned({authenticated: 'true', accountKey: 'alice'});
+            return getWorkspaceSnapshot().visibility;
+        };
+        afterEach(() => {
+            window.performance.getEntriesByType = original;
+            delete (window as {matchMedia?: unknown}).matchMedia;
+            window.sessionStorage.clear();
+            window.history.replaceState({}, '', '/');
+            jest.dontMock('./WorkspaceShell');
+        });
+
+        test.each([
+            ['back_forward', 'closed', 'closed'],
+            ['back_forward', 'open', 'open'],
+            ['back_forward', 'minimized', 'open'],
+            ['navigate', 'closed', 'open'],
+            ['reload', 'closed', 'open'],
+        ])('a %s load with the panel saved %s leaves it %s', async (type, saved, expected) => {
+            loadedBy(type);
+            record(saved);
+            expect(await load()).toBe(expected);
+        });
+
+        test("another account's closed panel says nothing", async () => {
+            loadedBy('back_forward');
+            record('closed', 'bob');
+            expect(await load()).toBe('open');
+        });
+
+        test('with no saved record, or no navigation timing, it opens', async () => {
+            loadedBy('back_forward');
+            expect(await load()).toBe('open');
+        });
+
+        test('a browser without navigation timing opens it', async () => {
+            window.performance.getEntriesByType = undefined as never;
+            record('closed');
+            expect(await load()).toBe('open');
+        });
+
+        test('"Back to job matches" by address leaves it shut', async () => {
+            loadedBy('navigate');
+            expect(await load('#job-matches')).toBe('closed');
+        });
+
+        test('a wider screen opens it as before', async () => {
+            window.matchMedia = ((query: string) => ({
+                matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
+            })) as never;
+            loadedBy('back_forward');
+            record('closed');
+            expect(await load('#job-matches')).toBe('open');
+        });
+    });
+
     test('seeds the company context and account from the pinned host before opening', () => {
         window.history.replaceState({}, '', '/chat/?company=12');
         mountPinned({authenticated: 'true', accountKey: 'alice', selectedCompanyId: '12'});

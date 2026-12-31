@@ -40,17 +40,41 @@ _DEFAULT_PAGE_SIZE = 20
 _MAX_PAGE_SIZE = 100
 
 
-def _salary_currencies(listing_ids):
+def _salary_currencies(results):
     """``{listing id: currency}`` for the salary amounts in a ranked answer.
 
     Only what the listing itself states. A listing that states none gets none,
     so no currency is claimed for its amounts: neither the reader's preference
     nor a default says what the source meant (issue #619).
+
+    A stored match keeps the amount it was computed with, while the listing is
+    read as it is now. Its currency is sent only while the listing's minimum is
+    still that amount, so an old figure never takes a new label.
     """
-    if not listing_ids:
+    if not results:
         return {}
-    stated = JobListing.all_objects.filter(pk__in=listing_ids).values_list("pk", "compensation_currency")
-    return {pk: currency.upper() for pk, currency in stated if currency}
+    stated = {
+        pk: (currency.upper(), minimum)
+        for pk, currency, minimum in JobListing.all_objects.filter(
+            pk__in=[result.listing_id for result in results]
+        ).values_list("pk", "compensation_currency", "compensation_min")
+        if currency
+    }
+    currencies = {}
+    for result in results:
+        if result.listing_id not in stated:
+            continue
+        currency, minimum = stated[result.listing_id]
+        # Only a matched salary requirement prints an amount.
+        amounts = [
+            requirement.get("observed")
+            for requirement in result.requirements
+            if requirement.get("path") == "compensation.minimum_salary"
+            and requirement.get("status") == "match"
+        ]
+        if all(minimum is not None and amount == int(minimum) for amount in amounts):
+            currencies[result.listing_id] = currency
+    return currencies
 
 
 def _organization_payload(organization):
@@ -585,7 +609,7 @@ def job_match_ranked(request):
 
     job_results = match_jobs(request.user, limit=limit)
     org_results = match_organizations(request.user, limit=limit)
-    currencies = _salary_currencies([r.listing_id for r in job_results])
+    currencies = _salary_currencies(job_results)
     # Read-time evidence status for every requirement, one bulk query (#473).
     annotated = company_evidence.annotate_requirement_evidence(
         [r.requirements for r in job_results] + [r.requirements for r in org_results]

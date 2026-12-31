@@ -1061,6 +1061,9 @@ function MatchLegend() {
         const close = () => { details.open = false; };
         const onKey = (event: KeyboardEvent) => {
             if (event.key !== 'Escape' || !details.open) return;
+            // One press closes one thing: the assistant drawer listens for
+            // Escape on the document too, and must not hear this one.
+            event.stopPropagation();
             close();
             summary.focus();
         };
@@ -1070,14 +1073,17 @@ function MatchLegend() {
         const onElsewhere = (event: Event) => {
             const target = event.target as Node;
             if (!details.open || details.contains(target)) return;
-            if (event.type === 'focusin' && target.contains(details)) return;
+            // Nor when it lands in the assistant: the chat takes focus after
+            // every reply, and sits beside the panel or above it.
+            if (event.type === 'focusin'
+                && (target.contains(details) || (target as Element).closest?.('#assistant-panel'))) return;
             close();
         };
-        document.addEventListener('keydown', onKey);
+        document.addEventListener('keydown', onKey, true);
         document.addEventListener('focusin', onElsewhere);
         document.addEventListener('pointerdown', onElsewhere);
         return () => {
-            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('keydown', onKey, true);
             document.removeEventListener('focusin', onElsewhere);
             document.removeEventListener('pointerdown', onElsewhere);
         };

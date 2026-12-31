@@ -426,6 +426,7 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
         const write = beginWrite();
         setBusy(true);
         setSessionExpired(false);
+        setFieldErrors({});
         setFormError(null);
         try {
             const result = await resetPriorities(snapshot.revision, write.signal);

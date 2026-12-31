@@ -6,6 +6,7 @@ import CompanyView, {companyInitial, CompanyViewStatus} from './company/CompanyV
 import {SCORE_SCALE, scoreBarPercent} from './company/CompanyDetails';
 import {CompanyDetailsOrganization, CorrectionSource} from './company/CompanyDetails';
 import {isCompanyId, parseCompanyId} from './company/companyId';
+import {cameFromMatches, markArrivalFromMatches, returnToMatches, withoutArrivalMark} from './workspace/matchesReturn';
 import EvidenceChips from './evidence/EvidenceChips';
 import {evidenceDescription} from './evidence/EvidenceSummary';
 import {EvidenceSummaryData, formatEvidenceDate, RTO_POLICY_LABELS} from './labels';
@@ -314,6 +315,13 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
         window.addEventListener(COMPANY_OPEN_EVENT, this.handleCompanyOpenEvent);
         window.addEventListener('crank:private-state-purged', this.handlePrivateStatePurged, true);
         this.normalizeCurrentPage();
+        // Only the entry the page was loaded on can have come from the matches,
+        // and not one that opening a company here added.
+        if (parseCompanyId(new URLSearchParams(window.location.search).get('company')) !== null
+            && window.history.state?.[VIEW_ENTRY_KEY] !== true && !cameFromMatches()) {
+            markArrivalFromMatches();
+        }
+        window.addEventListener('pageshow', this.handlePageShow);
         this.openCompanyFromUrl();
         // Issue #479: keep the shared workspace context in step with this
         // list, restore the Back-navigation scroll position, and close the
@@ -380,6 +388,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
         this.poller = null;
         this.stopMarkListeners?.();
         window.removeEventListener('popstate', this.handlePopState);
+        window.removeEventListener('pageshow', this.handlePageShow);
         window.removeEventListener(COMPANY_OPEN_EVENT, this.handleCompanyOpenEvent);
         window.removeEventListener('crank:private-state-purged', this.handlePrivateStatePurged, true);
         this.stopPositionTracking?.();
@@ -1244,6 +1253,22 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
         this.leaveViewInPlace();
     };
 
+    // "Back to job matches" leaves the document. One press is enough; a page
+    // restored from the back/forward cache must answer the next one.
+    private leavingForMatches = false;
+
+    private handlePageShow = () => {
+        this.leavingForMatches = false;
+    };
+
+    private backToMatches = () => {
+        if (this.leavingForMatches) {
+            return;
+        }
+        this.leavingForMatches = true;
+        returnToMatches();
+    };
+
     private leaveViewInPlace = () => {
         if (!this.state.view) {
             return;
@@ -1255,7 +1280,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
         // screen, so it is dropped with the marker; the rest of the state stays.
         const {[POSITION_STATE_KEY]: _position, [VIEW_ENTRY_KEY]: _marker, ...kept} = window.history.state ?? {};
         window.history.replaceState(
-            kept, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+            withoutArrivalMark(kept), '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
         this.showResults(false);
     };
 
@@ -1458,7 +1483,8 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
                     presetName={currentPreset && shortPresetName(currentPreset.name)}
                     isAuthenticated={signedIn}
                     signInUrlTemplate={this.props.signInUrlTemplate}
-                    onBack={this.closeView}
+                    onBack={cameFromMatches() ? this.backToMatches : this.closeView}
+                    backLabel={cameFromMatches() ? 'Back to job matches' : undefined}
                     onRetry={this.retryView}
                     onAsk={this.handleAsk}
                     onSuggestCorrection={this.handleSuggestCorrection}

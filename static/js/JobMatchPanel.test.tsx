@@ -3400,6 +3400,7 @@ describe('compact match rows (issue #619)', () => {
         ['zürich', 'Zürich, Switzerland', 'Zürich'],
         ['goa', 'Panaji, Goa, India', 'Goa'],
         ['us', 'Austin, TX, US', 'US'],
+        ['us', 'Columbus, OH', 'US'],
         ['united states', 'Remote (United States)', 'United States'],
         // The same words where the listing does not hold them.
         ['austin tx', 'Remote', 'Austin Tx'],
@@ -3449,6 +3450,25 @@ describe('compact match rows (issue #619)', () => {
         open();
         fireEvent.pointerDown(document.body);
         expect(legend.open).toBe(false);
+
+        // Focus landing in the assistant (the chat takes it after a reply) leaves it open.
+        const assistant = document.createElement('div');
+        assistant.id = 'assistant-panel';
+        assistant.innerHTML = '<textarea></textarea>';
+        document.body.appendChild(assistant);
+        open();
+        fireEvent.focusIn(assistant.querySelector('textarea')!);
+        expect(legend.open).toBe(true);
+        // One Escape closes one thing: the drawer's listener does not hear it.
+        const drawer = jest.fn();
+        document.addEventListener('keydown', drawer);
+        fireEvent.keyDown(assistant.querySelector('textarea')!, {key: 'Escape'});
+        expect(legend.open).toBe(false);
+        expect(drawer).not.toHaveBeenCalled();
+        fireEvent.keyDown(document.body, {key: 'Escape'});
+        expect(drawer).toHaveBeenCalledTimes(1);
+        document.removeEventListener('keydown', drawer);
+        assistant.remove();
 
         // Closed, Escape takes focus from nobody.
         elsewhere.focus();

@@ -105,7 +105,8 @@ test('with no matches the priorities behind the result are all on a phone screen
 });
 
 test('a long saved value stays inside its chip', async ({page}) => {
-    for (const width of [420, 768]) {
+    // Widths where the value does not fit on one line; at 420 and 768 it does.
+    for (const width of [320, 375]) {
         await page.setViewportSize({width, height: 800});
         await openChips(page, 'healthy');
         if (width < 576) await page.getByRole('button', {name: '+4 more'}).click();

@@ -162,3 +162,83 @@ test('with four saved priorities and stale facts, rows stay compact and matches 
     const heights = await rows.evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().height));
     expect(Math.max(...heights)).toBeLessThanOrEqual(88);
 });
+
+// A company page reached from the matches leads back to them, however it got
+// there (issue #619). The phone case also holds the assistant shut.
+for (const width of [1440, 375]) {
+    test(`at ${width}px a company page opened from the matches leads back to them`, async ({page, context}) => {
+        await page.setViewportSize({width, height: width === 375 ? 812 : 900});
+        await login(page);
+        const phone = width === 375;
+        const back = (tab: Page) => tab.getByTestId('company-back');
+        const companyLink = (tab: Page) => tab.getByTestId('ranked-job-matches').locator('.job-match-company').first();
+        const atMatches = async (tab: Page) => {
+            await expect(tab).toHaveURL(/\/chat\/(#job-matches)?$/);
+            await expect(companyLink(tab)).toBeVisible();
+            if (phone) await expect(panel(tab)).toHaveCount(0);
+        };
+        await page.goto('/chat/');
+        // Opening Job Search shows the assistant, as before.
+        await expect(panel(page)).toBeVisible();
+        if (phone) {
+            await panel(page).getByRole('button', {name: 'Back to job matches'}).click();
+            await expect(panel(page)).toHaveCount(0);
+        }
+
+        // The page's own button, after a reload too.
+        await companyLink(page).click();
+        await expect(back(page)).toHaveText('Back to job matches');
+        await page.reload();
+        await expect(back(page)).toHaveText('Back to job matches');
+        await back(page).click();
+        await atMatches(page);
+
+        // The browser's Back, then Forward and the button again.
+        await companyLink(page).click();
+        await expect(page.getByTestId('company-view')).toBeVisible();
+        await page.goBack();
+        await atMatches(page);
+        await page.goForward();
+        await back(page).click();
+        await atMatches(page);
+
+        // A new tab has no entry behind the company's.
+        const opened = context.waitForEvent('page');
+        await companyLink(page).click({modifiers: ['ControlOrMeta']});
+        const tab = await opened;
+        await tab.setViewportSize(page.viewportSize()!);
+        await expect(back(tab)).toHaveText('Back to job matches');
+        const company = tab.url();
+        await back(tab).click();
+        await atMatches(tab);
+
+        // Not from the matches: the results, as before.
+        await tab.goto(company);
+        await expect(back(tab)).toHaveText('Back to results');
+        await back(tab).click();
+        await expect(tab).toHaveURL(/\/$/);
+        await tab.close();
+    });
+}
+
+// The labels panel beside the assistant (review round 2): a reply takes focus
+// to the message box without closing it, and one Escape closes one thing.
+test('at 1024px the labels panel outlives focus in the assistant, and Escape closes it first', async ({page}) => {
+    await page.setViewportSize({width: 1024, height: 800});
+    await login(page);
+    await page.goto('/chat/');
+    await expect(panel(page)).toBeVisible();
+    const legend = page.getByTestId('job-match-legend');
+    await legend.locator('summary').click();
+    await expect(legend).toHaveAttribute('open', '');
+    const box = panel(page).getByRole('textbox').last();
+    await box.focus();
+    await expect(box).toBeFocused();
+    await expect(legend).toHaveAttribute('open', '');
+    await page.keyboard.press('Escape');
+    await expect(legend).not.toHaveAttribute('open');
+    await expect(legend.locator('summary')).toBeFocused();
+    await expect(panel(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toHaveCount(0);
+});
