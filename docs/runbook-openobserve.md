@@ -20,8 +20,9 @@ grep -c '^/data/openobserve/volume\.img ' /etc/fstab
 ```
 
 It is ready when `findmnt` shows one `ext4` line on a `/dev/loop` device, `df`
-shows a size of just under 10 GiB, `stat` prints `10000:10000 750` and `grep`
-prints `1`. Then go straight to
+shows a size of just under 10 GiB, `stat` prints `10000:10000 750` (or
+`10000:10000 2770` once OpenObserve has run) and `grep` prints `1`. Then do the
+setup under [Purpose](#purpose), and go to
 [step 2](#2-create-the-admin-secret-and-install).
 
 - `findmnt` prints nothing, but `sudo ls -l /data/openobserve/volume.img` shows
@@ -161,16 +162,21 @@ Use a long random one from a password manager and keep it there. OpenObserve
 refuses to start the first time with a password that breaks the rule.
 
 ```sh
-umask 077; F="$(mktemp)"; "${EDITOR:-nano}" "$F"
 k3s kubectl create namespace observability
-k3s kubectl -n observability create secret generic openobserve-root --from-env-file="$F"
+umask 077; F="$(mktemp)" && "${EDITOR:-nano}" "$F" && [ -s "$F" ] &&
+  k3s kubectl -n observability delete secret openobserve-root --ignore-not-found &&
+  k3s kubectl -n observability create secret generic openobserve-root --from-env-file="$F"
+made=$?
 shred -u "$F"
-k3s kubectl apply -f ops/openobserve/openobserve.yml
-k3s kubectl -n observability rollout status deployment/openobserve
+[ "$made" = 0 ] &&
+  k3s kubectl apply -f ops/openobserve/openobserve.yml &&
+  k3s kubectl -n observability rollout status deployment/openobserve
 ```
 
-`AlreadyExists` for the namespace is harmless. It worked when the last command
-ends with `successfully rolled out` and this shows `2/2` and `Running`:
+`AlreadyExists` for the namespace is harmless. It worked when the block ends
+with `successfully rolled out`. If it does not, fix the error shown and paste
+the block again; if you saved nothing in the editor, it stops without a message.
+Then this should show `2/2` and `Running`:
 
 ```sh
 k3s kubectl -n observability get pods
@@ -203,12 +209,14 @@ A log line `ZO_ROOT_USER_PASSWORD is too weak` means the password broke the rule
 above. To replace the Secret:
 
 ```sh
-k3s kubectl -n observability delete secret openobserve-root
-umask 077; F="$(mktemp)"; "${EDITOR:-nano}" "$F"
-k3s kubectl -n observability create secret generic openobserve-root --from-env-file="$F"
+umask 077; F="$(mktemp)" && "${EDITOR:-nano}" "$F" && [ -s "$F" ] &&
+  k3s kubectl -n observability delete secret openobserve-root --ignore-not-found &&
+  k3s kubectl -n observability create secret generic openobserve-root --from-env-file="$F"
+made=$?
 shred -u "$F"
-k3s kubectl -n observability rollout restart deployment/openobserve
-k3s kubectl -n observability rollout status deployment/openobserve
+[ "$made" = 0 ] &&
+  k3s kubectl -n observability rollout restart deployment/openobserve &&
+  k3s kubectl -n observability rollout status deployment/openobserve
 ```
 
 The Secret sets the password only on the **first** successful start. After that,
@@ -221,14 +229,20 @@ for the sidecar that reports disk, memory and load every five minutes. Each
 command writes a new file that only you can read, and prints no secret.
 
 ```sh
-oo token crank  --out "$HOME/oo-crank.env"
-oo token vitals --out "$HOME/oo-vitals.env"
-k3s kubectl -n observability create secret generic openobserve-ingest --from-env-file="$HOME/oo-vitals.env"
-k3s kubectl -n observability rollout restart deployment/openobserve
-k3s kubectl -n observability rollout status deployment/openobserve
-oo apply
-oo check
+oo token crank --out "$HOME/oo-crank.env" &&
+  oo token vitals --out "$HOME/oo-vitals.env" &&
+  k3s kubectl -n observability delete secret openobserve-ingest --ignore-not-found &&
+  k3s kubectl -n observability create secret generic openobserve-ingest --from-env-file="$HOME/oo-vitals.env" &&
+  shred -u "$HOME/oo-vitals.env" &&
+  k3s kubectl -n observability rollout restart deployment/openobserve &&
+  k3s kubectl -n observability rollout status deployment/openobserve &&
+  oo apply &&
+  oo check
 ```
+
+The block stops at the first line that fails. Fix the error and paste it again.
+If it then says a file `already exists`, an earlier try left it: run `shred -u`
+on that file and paste once more.
 
 `apply` creates the streams. With no alert destination it skips every alert,
 says so, and exits 0; `check` lists them as `PENDING SETUP` and also exits 0.
@@ -247,11 +261,14 @@ fault; `401` means the token is wrong or disabled.
 This needs a crank release whose manifests read the `crank-telemetry` Secret.
 
 ```sh
-k3s kubectl -n crank create secret generic crank-telemetry --from-env-file="$HOME/oo-crank.env"
-shred -u "$HOME/oo-crank.env" "$HOME/oo-vitals.env"
-k3s kubectl -n crank rollout restart deployment/crank
-k3s kubectl -n crank rollout status deployment/crank --timeout=300s
+k3s kubectl -n crank create secret generic crank-telemetry --from-env-file="$HOME/oo-crank.env" &&
+  shred -u "$HOME/oo-crank.env" &&
+  k3s kubectl -n crank rollout restart deployment/crank &&
+  k3s kubectl -n crank rollout status deployment/crank --timeout=300s
 ```
+
+If the block stops after printing `created`, fix the error and paste only its
+last two lines.
 
 The fastest way to stop crank sending is to delete that Secret and restart the
 Deployment. It needs no build.
@@ -315,34 +332,59 @@ digest of the `openobserve` container (the `vitals` container uses a separate
 `curlimages/curl` image). Read the release notes first: going back to an older
 version can need the database from before the upgrade. After the merge, update
 the checkout, stop OpenObserve, copy its database outside the volume (*sudo*),
-and apply:
+and apply. The block asks for the `sudo` password first:
 
 ```sh
-git switch main && git pull --ff-only
-k3s kubectl -n observability scale deployment/openobserve --replicas=0
-k3s kubectl -n observability wait --for=delete pod -l app.kubernetes.io/name=openobserve --timeout=120s
-sudo cp -a /data/openobserve/mnt/data/db "/data/openobserve/db-before-upgrade-$(date +%F-%H%M)"
-k3s kubectl apply -f ops/openobserve/openobserve.yml
-k3s kubectl -n observability rollout status deployment/openobserve
-k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve -o jsonpath='{.items[*].spec.containers[*].image}{"\n"}'
-oo check
+sudo -v &&
+  git switch main && git pull --ff-only &&
+  k3s kubectl -n observability scale deployment/openobserve --replicas=0 &&
+  { k3s kubectl -n observability wait --for=delete pod -l app.kubernetes.io/name=openobserve --timeout=120s || true; } &&
+  pods="$(k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve -o name)" && [ -z "$pods" ] &&
+  sudo cp -a /data/openobserve/mnt/data/db "/data/openobserve/db-before-upgrade-$(date +%F-%H%M)" &&
+  k3s kubectl apply -f ops/openobserve/openobserve.yml &&
+  k3s kubectl -n observability rollout status deployment/openobserve &&
+  k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve -o jsonpath='{.items[*].spec.containers[*].image}{"\n"}' &&
+  oo check
 ```
 
 The `get pods` line must show the new digest. `wait` may say there are no
 matching resources when the pod is already gone.
 
+The block stops at the first line that fails. If `apply` has not run,
+OpenObserve may be left stopped: fix the error and paste the block again, or
+start the old version with
+`k3s kubectl -n observability scale deployment/openobserve --replicas=1`.
+Once `apply` has run, do not paste the block again: it would save a copy of the
+upgraded database. Check the server with
+`k3s kubectl -n observability rollout status deployment/openobserve` and
+`oo check`, or go back.
+
 To go back, stop OpenObserve, put the saved database back, and apply the manifest
-from before the upgrade. Replace `DATE` with the saved directory's ending and
-`COMMIT` with the last commit before the upgrade, from
+from before the upgrade. In the first line, replace `DATE` with the saved
+directory's ending and `COMMIT` with the last commit before the upgrade, from
 `git log --oneline -5 -- ops/openobserve/openobserve.yml`:
 
 ```sh
-k3s kubectl -n observability scale deployment/openobserve --replicas=0
-k3s kubectl -n observability wait --for=delete pod -l app.kubernetes.io/name=openobserve --timeout=120s
-sudo mv /data/openobserve/mnt/data/db /data/openobserve/mnt/data/db-failed
-sudo cp -a /data/openobserve/db-before-upgrade-DATE /data/openobserve/mnt/data/db
-git show COMMIT:ops/openobserve/openobserve.yml | k3s kubectl apply -f -
+D=DATE C=COMMIT
+sudo test -d "/data/openobserve/db-before-upgrade-$D" &&
+  sudo test ! -e /data/openobserve/mnt/data/db-failed &&
+  sudo test ! -e /data/openobserve/mnt/data/db-restore &&
+  git cat-file -e "${C}:ops/openobserve/openobserve.yml" &&
+  k3s kubectl -n observability scale deployment/openobserve --replicas=0 &&
+  { k3s kubectl -n observability wait --for=delete pod -l app.kubernetes.io/name=openobserve --timeout=120s || true; } &&
+  pods="$(k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve -o name)" && [ -z "$pods" ] &&
+  sudo cp -a "/data/openobserve/db-before-upgrade-$D" /data/openobserve/mnt/data/db-restore &&
+  sudo mv /data/openobserve/mnt/data/db /data/openobserve/mnt/data/db-failed &&
+  sudo mv /data/openobserve/mnt/data/db-restore /data/openobserve/mnt/data/db &&
+  git show "${C}:ops/openobserve/openobserve.yml" | k3s kubectl apply -f -
 ```
+
+It worked when the last lines say `configured` or `unchanged`. It changes
+nothing if `DATE` or `COMMIT` is wrong, or if `db-failed` or `db-restore` is
+left in `/data/openobserve/mnt/data` from an earlier try. A `db-restore` left by
+a failed copy can be deleted. If only the last line failed, the database is
+already back: run that line again. After any other failure, do not start
+OpenObserve until `db` is in that directory: get help if it is not.
 
 Delete `db-failed` and the saved copy once the server has run well.
 
@@ -379,28 +421,30 @@ disable the old one.
 For the sidecar:
 
 ```sh
-oo token vitals-2 --out "$HOME/oo-vitals.env"
-k3s kubectl -n observability delete secret openobserve-ingest
-k3s kubectl -n observability create secret generic openobserve-ingest --from-env-file="$HOME/oo-vitals.env"
-shred -u "$HOME/oo-vitals.env"
-k3s kubectl -n observability rollout restart deployment/openobserve
-k3s kubectl -n observability rollout status deployment/openobserve
+oo token vitals-2 --out "$HOME/oo-vitals.env" &&
+  k3s kubectl -n observability delete secret openobserve-ingest --ignore-not-found &&
+  k3s kubectl -n observability create secret generic openobserve-ingest --from-env-file="$HOME/oo-vitals.env" &&
+  shred -u "$HOME/oo-vitals.env" &&
+  k3s kubectl -n observability rollout restart deployment/openobserve &&
+  k3s kubectl -n observability rollout status deployment/openobserve
 ```
 
 For crank:
 
 ```sh
-oo token crank-2 --out "$HOME/oo-crank.env"
-k3s kubectl -n crank delete secret crank-telemetry
-k3s kubectl -n crank create secret generic crank-telemetry --from-env-file="$HOME/oo-crank.env"
-shred -u "$HOME/oo-crank.env"
-k3s kubectl -n crank rollout restart deployment/crank
-k3s kubectl -n crank rollout status deployment/crank --timeout=300s
+oo token crank-2 --out "$HOME/oo-crank.env" &&
+  k3s kubectl -n crank delete secret crank-telemetry --ignore-not-found &&
+  k3s kubectl -n crank create secret generic crank-telemetry --from-env-file="$HOME/oo-crank.env" &&
+  shred -u "$HOME/oo-crank.env" &&
+  k3s kubectl -n crank rollout restart deployment/crank &&
+  k3s kubectl -n crank rollout status deployment/crank --timeout=300s
 ```
 
-Then, in the web page under Settings, IAM, Ingestion Tokens, disable the old
-token with the pause icon. Scheduled crank jobs read the new Secret at their
-next run.
+If a block stops part way, fix the error, run `shred -u` on the token file if it
+is still there, and paste the block again. Only when it ends with
+`successfully rolled out`, disable the old token: in the web page, point at
+Settings, choose IAM, then Ingestion Tokens (`/web/iam/ingestionTokens`), and
+use the pause icon. Scheduled crank jobs read the new Secret at their next run.
 
 ## Rebuild from nothing
 
@@ -417,16 +461,16 @@ everything else comes from this repository.
 1. Stop crank sending:
 
    ```sh
-   k3s kubectl -n crank delete secret crank-telemetry --ignore-not-found
-   k3s kubectl -n crank rollout restart deployment/crank
+   k3s kubectl -n crank delete secret crank-telemetry --ignore-not-found &&
+     k3s kubectl -n crank rollout restart deployment/crank
    ```
 
 2. Remove OpenObserve. The volume object is kept by its reclaim policy, so it is
    deleted by name:
 
    ```sh
-   k3s kubectl delete namespace observability
-   k3s kubectl delete persistentvolume openobserve-data
+   k3s kubectl delete namespace observability --ignore-not-found &&
+     k3s kubectl delete persistentvolume openobserve-data --ignore-not-found
    ```
 
 3. Unmount and delete the volume (*sudo*). This erases all history. It is one

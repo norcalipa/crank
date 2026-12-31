@@ -414,7 +414,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _handle(self):
         server = self.server
         server.paths.append(urlsplit(self.path).path)
-        if self.path.endswith("/_json"):
+        if self.path == "/api/default/host_vitals/_json":
             return self._ingest()
         expected = base64.b64encode(b"admin@example.com:right").decode()
         if self.headers["Authorization"] != f"Basic {expected}":
@@ -501,6 +501,12 @@ def _fake_server(test):
     return server
 
 
+def _kill_group(pid):
+    # The shell can exit before it starts `sleep`, which leaves the group empty.
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGKILL)
+
+
 class SidecarScriptTests(SimpleTestCase):
     """The manifest's script, run by the local `sh` with its two paths replaced."""
 
@@ -513,19 +519,27 @@ class SidecarScriptTests(SimpleTestCase):
         script = sidecar["args"][0]
         script = script.replace("127.0.0.1:5080", f"127.0.0.1:{self.server.server_port}")
         self.command = sidecar["command"][1:] + [script.replace("used /data", f"used {folder.name}")]
+        # `df -P PATH`, with other figures for the root disk than for the volume.
+        df = Path(folder.name) / "df"
+        df.write_text(
+            '#!/bin/sh\nif [ "$2" = / ]; then u=1 f=2; else u=3 f=4; fi\n'
+            'printf "header\\ndisk 9 %s %s 9%% /\\n" "$u" "$f"\n'
+        )
+        df.chmod(0o700)
+        self.path = f"{folder.name}{os.pathsep}{os.environ['PATH']}"
 
     def start(self, token):
         with self.log.open("w") as log:
             process = subprocess.Popen(
                 ["sh", *self.command],
-                env={"PATH": os.environ["PATH"], "TOKEN": token},
+                env={"PATH": self.path, "TOKEN": token},
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
         # The group holds the `sleep` that outlives the shell outside a container.
         self.addCleanup(process.wait)
-        self.addCleanup(os.killpg, process.pid, signal.SIGKILL)
+        self.addCleanup(_kill_group, process.pid)
         return process
 
     def wait_for(self, condition):
@@ -541,6 +555,10 @@ class SidecarScriptTests(SimpleTestCase):
             set(self.server.rows[0]),
             {f for s in sync.load_streams() if s["name"] == "host_vitals" for f in s["fields"]},
         )
+        disks = ("root_used", "root_free", "telemetry_used", "telemetry_free")
+        self.assertEqual(
+            [self.server.rows[0][name] for name in disks], [1024, 2048, 3072, 4096]
+        )
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(timeout=10), 0)
 
@@ -553,10 +571,11 @@ class SidecarScriptTests(SimpleTestCase):
 class VolumeRunbookTests(SimpleTestCase):
     def test_creating_the_volume_stops_when_the_image_exists(self):
         runbook = (REPO_ROOT / "docs" / "runbook-openobserve.md").read_text(encoding="utf-8")
-        script = next(
-            block for block in re.findall(r"sudo sh -euc '\n(.*?)\n'\n", runbook, re.S)
-            if "mkfs" in block
-        )
+        scripts = re.findall(r"sudo sh -euc '\n(.*?)\n *'\n", runbook, re.S)
+        # Only creation may format: the other blocks run on a volume with history.
+        formatting = [block for block in scripts if "mkfs" in block]
+        self.assertEqual(len(formatting), 1)
+        script = formatting[0]
         with tempfile.TemporaryDirectory() as folder:
             image = Path(folder) / "volume.img"
             image.write_text("history")
