@@ -15,6 +15,9 @@ const VALUES: Record<string, string> = {
 const KEYS = Object.keys(VALUES);
 const LONG_DOMAIN = 'careers-and-benefits.engineering.international-holdings.longsourcecompany.example.test';
 
+// CI has no web font for the page and falls back to a wider one: measure with such a font here too.
+const WIDE_FONT_CSS = "body, button, input, textarea, select { font-family: 'DejaVu Sans', sans-serif !important; }";
+
 const fact = (field_key: string, extra: Record<string, unknown> = {}) => ({
     field_key, value: VALUES[field_key], source_domain: 'www.opentable.com',
     source_url: 'https://www.opentable.com/careers', observed_at: '2026-11-20T12:00:00Z',
@@ -130,21 +133,25 @@ for (const width of [1440, 1280, 1024, 768, 375, 320]) {
 
 // Density budgets (docs/design-system.md). A short value keeps a row on one line; a long one or a
 // second badge may take two.
-for (const signedIn of [false, true]) {
-    test(`a verified fact is one compact row and the unknown ones one row, signed ${signedIn ? 'in' : 'out'}`, async ({page}) => {
+for (const [signedIn, wide] of [[false, false], [true, false], [false, true], [true, true]]) {
+    test(`a verified fact is one compact row and the unknown ones one row, signed ${signedIn ? 'in' : 'out'}${wide ? ' in the wider font' : ''}`, async ({page}) => {
+        const widen = () => (wide ? page.addStyleTag({content: WIDE_FONT_CSS}) : Promise.resolve(null));
         for (const width of [1440, 1280]) {
             await page.setViewportSize({width, height: 900});
             await page.unrouteAll();
             await open(page, 'all verified', signedIn);
+            await widen();
             const verified = await measure(page);
             expect(verified.view, 'the one-row layout needs 46rem of view').toBeGreaterThanOrEqual(736);
             expect(verified.rows).toHaveLength(7);
             for (const row of verified.rows) expect(row).toBeLessThanOrEqual(84);
-            expect(verified.rows.filter((row) => row <= 60).length).toBeGreaterThanOrEqual(4);
-            expect(verified.section).toBeLessThanOrEqual(740);
+            // "No" and "Hybrid", the first and last rows, fit one line in any font.
+            expect(Math.max(verified.rows[0], verified.rows[6])).toBeLessThanOrEqual(60);
+            expect(verified.section).toBeLessThanOrEqual(770);
 
             await page.unrouteAll();
             await open(page, 'two verified', signedIn);
+            await widen();
             const some = await measure(page);
             expect(some.unknown).toHaveLength(1);
             expect(some.unknown[0]).toBeLessThanOrEqual(84);
@@ -152,6 +159,7 @@ for (const signedIn of [false, true]) {
 
             await page.unrouteAll();
             await open(page, 'all unknown', signedIn);
+            await widen();
             expect((await measure(page)).section).toBeLessThanOrEqual(400);
         }
     });
@@ -215,12 +223,21 @@ test('a long web address takes its own line and no width from the facts beside e
         main.style.cssText += ';width:594px;max-width:594px;flex:0 0 594px';
     });
     await expect(view.getByTestId('company-detail-url').getByRole('link')).toBeVisible();
-    // A fixed widening stands in for a wider font, so that the funding round needs more than half the list.
-    await page.addStyleTag({content: '.company-view-details { letter-spacing: 1.2px; }'});
     const viewWidth = await view.evaluate((node) => node.getBoundingClientRect().width);
     expect(viewWidth, 'the two-column details start above 31rem').toBeGreaterThan(496);
     expect(viewWidth).toBeLessThan(510);
     await expect(view.getByTestId('company-detail-funding_round').locator('.evidence-badge-profile')).toBeVisible();
+    // Make the funding round need a little more than half the list, whatever the font: the two facts still
+    // fit side by side, unless the address below has taken an equal share of both columns.
+    await view.getByTestId('company-detail-funding_round').evaluate((item: HTMLElement) => {
+        const probe = item.cloneNode(true) as HTMLElement;
+        probe.style.cssText = 'position:absolute;visibility:hidden;width:max-content;max-width:none';
+        item.parentElement!.appendChild(probe);
+        const natural = probe.getBoundingClientRect().width;
+        probe.remove();
+        const needed = item.parentElement!.getBoundingClientRect().width / 2 + 4;
+        item.style.paddingInlineEnd = `${Math.max(0, needed - natural)}px`;
+    });
     const items = await view.locator('.company-view-detail').evaluateAll((found) => found.map((item) => {
         const box = item.getBoundingClientRect();
         return {top: box.top, height: box.height};

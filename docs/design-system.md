@@ -101,15 +101,16 @@ score card. Below them, "Data Freshness & Sources". Every label there is a 12px/
 | Facts without evidence | `.evidence-unknown-row` | One row, "Not yet verified", naming each fact. No per-fact link: one "Suggest a value" button under the section covers them |
 | Pending review, your pending suggestions | `.evidence-row` | The same label-above-value rows |
 
-Density budgets (`e2e/company-view-evidence.spec.ts`, with every fact unknown,
+Density budgets (`e2e/company-view-evidence.spec.ts`, in this host's font and a
+wider fallback one, with every fact unknown,
 verified, stale, conflicting, pending, country-scoped and with a long source
 address):
 
 | Surface, at 1440 and 1280 unless stated | Budget |
 | --- | --- |
-| A verified fact | one row, at most **84px** (60px with a short value and one badge) |
+| A verified fact | one row, at most **84px** (60px for a one-word value and one badge) |
 | All the unknown facts together | one row, at most **84px**, as tall signed in as out |
-| The section, seven verified facts | at most **740px** (about 1560px before) |
+| The section, seven verified facts | at most **770px** (about 1560px before) |
 | The section, two verified facts and five unknown | at most **620px** |
 | The section, no evidence | at most **400px** |
 | A verified fact at 375px | at most **190px** |
