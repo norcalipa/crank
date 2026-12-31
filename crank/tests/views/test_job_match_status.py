@@ -893,7 +893,8 @@ class NoMatchesExplanationTests(TestCase):
         self.assertIn("Excluded companies: acme", payload["active_constraints"])
         self.assertIn("Minimum salary 150,000", payload["active_constraints"])
         self.assertEqual(payload["inventory"]["active_listings"], 3)
-        self.assertIn("explore_companies", payload["actions"])
+        # One main action and the chat (issue #619).
+        self.assertEqual(payload["actions"], ["edit_priorities", "chat"])
 
     def test_no_matches_relaxation_preview(self):
         self.client.force_login(self.user)

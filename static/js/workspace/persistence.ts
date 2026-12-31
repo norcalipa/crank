@@ -97,6 +97,19 @@ function entityContext(context: WorkspaceContext | null): Partial<WorkspaceConte
     return entity;
 }
 
+// The record is this account's. A pre-digest record holds the raw key; it is
+// accepted once, so the upgrade does not drop the restored state.
+function ownRecord(record: WorkspaceRecord, account: WorkspaceAccount): boolean {
+    return record.account.status === account.status
+        && (record.account.key === accountDigest(account.key) || record.account.key === account.key);
+}
+
+/** How this tab's account last left the panel; null when nothing says. */
+export function savedVisibility(): AssistantVisibility | null {
+    const record = readRecord();
+    return record && ownRecord(record, getWorkspaceSnapshot().account) ? record.visibility : null;
+}
+
 // Only called once the account is known (`restored` gates every caller).
 function writeRecord(): void {
     const {account, visibility, context} = getWorkspaceSnapshot();
@@ -144,11 +157,7 @@ export function installWorkspacePersistence(): () => void {
             writeRecord();
             return;
         }
-        // A pre-digest record holds the raw key; accept it once as the same
-        // account so the upgrade does not drop the restored state.
-        const keyMatches = record.account.key === accountDigest(account.key)
-            || record.account.key === account.key;
-        if (record.account.status !== account.status || !keyMatches) {
+        if (!ownRecord(record, account)) {
             deleteRecord();
             writeRecord();
             return;

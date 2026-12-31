@@ -19,6 +19,13 @@ export function PriorityChipsSkeleton({count = 3}: {count?: number}) {
     );
 }
 
+// A place, a mode or an amount says what it is; "Yes", a bare number or an
+// exclusion needs its field's name beside it (issue #619).
+const SPEAKS_FOR_ITSELF = new Set([
+    'compensation.minimum_salary', 'work_location.modes', 'work_location.countries', 'geography.regions',
+    'industry', 'funding_stage', 'culture',
+]);
+
 function byImportance(a: PriorityChip, b: PriorityChip): number {
     return Number(!a.supported) - Number(!b.supported) || Number(b.hard) - Number(a.hard);
 }
@@ -76,7 +83,8 @@ export default function PriorityChips({chips: unsorted, collapsedCount = 5, curr
                     );
                     return (
                         <li key={chip.path} data-testid="priority-chip"
-                            className={`priority-chip${chip.hard ? ' priority-chip-hard' : ''}${chip.supported ? '' : ' priority-chip-unsupported'}`}>
+                            title={`${chip.label}: ${value}`}
+                            className={`priority-chip${SPEAKS_FOR_ITSELF.has(chip.path) ? ' priority-chip--plain' : ''}${chip.hard ? ' priority-chip-hard' : ''}${chip.supported ? '' : ' priority-chip-unsupported'}`}>
                             {readOnlyPaths?.has(chip.path) ? (
                                 <span className="priority-chip-button">
                                     {content}

@@ -157,13 +157,25 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({authProps}) => {
         return undefined;
     }, [sheetActive]);
 
+    // The sheet's Menu button (issue #619). The navigation drawer lives inside
+    // the background the sheet makes inert, so it is opened only after the
+    // close has released the page and returned focus to the Assistant pill
+    // (the close effect below); the drawer then returns focus to that pill.
+    const menuRequestedRef = React.useRef(false);
+    const openMenu = React.useCallback((): void => {
+        menuRequestedRef.current = true;
+        closeAssistant();
+    }, []);
+
     // Focus management: moving into the sheet on open, back to the launcher
     // on close. Drawer/docked leave focus alone (non-modal placements).
     const wasSheetActiveRef = React.useRef(false);
     React.useEffect(() => {
         if (sheetActive && !wasSheetActiveRef.current) {
+            // The sheet's exit: Back to results over the rankings, Close
+            // elsewhere.
             const target = panelRef.current?.querySelector<HTMLElement>(
-                '[data-testid="assistant-back-to-results"], button, [href], textarea, [tabindex]:not([tabindex="-1"])',
+                '[data-testid="assistant-back-to-results"], [data-testid="assistant-close"]',
             );
             target?.focus();
         }
@@ -172,11 +184,18 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({authProps}) => {
             // return focus lands on the restore pill in that state.
             // A company that opened under the sheet takes the focus on its
             // heading, as it does on every other way in.
-            const heading = pageChangedRef.current ? document.getElementById('organization-details-title') : null;
+            const menuRequested = menuRequestedRef.current;
+            menuRequestedRef.current = false;
+            const heading = pageChangedRef.current && !menuRequested
+                ? document.getElementById('organization-details-title') : null;
             if (heading) {
                 heading.focus({preventScroll: true});
             } else {
                 (launcherRef.current ?? restoreRef.current)?.focus();
+            }
+            if (menuRequested) {
+                // The drawer records the focused pill and returns focus to it.
+                document.querySelector<HTMLElement>('[data-nav-toggle]')?.click();
             }
             pageChangedRef.current = false;
         }
@@ -221,6 +240,12 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({authProps}) => {
         // querySelector honours document order, so one combined selector
         // would catch the header buttons ahead of the composer.
         const panel = panelRef.current;
+        // In the sheet the exit is preferred over any other control: the
+        // Minimize button ahead of it is not shown there.
+        const sheetExit = mode === 'sheet'
+            ? panel!.querySelector<HTMLElement>(
+                '[data-testid="assistant-back-to-results"], [data-testid="assistant-close"]')
+            : null;
         const alertAction = panel?.querySelector<HTMLElement>('[role="alert"] button:not(:disabled)');
         const composer = mode === 'sheet'
             ? null
@@ -228,8 +253,9 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({authProps}) => {
         const target =
             alertAction ??
             composer ??
+            sheetExit ??
             panel?.querySelector<HTMLElement>(
-                '[data-testid="assistant-back-to-results"]:not(:disabled), textarea:not(:disabled):not([data-testid="assistant-composer"]), button:not(:disabled):not([data-testid="assistant-clear-context"]), [href], [tabindex]:not([tabindex="-1"])',
+                'textarea:not(:disabled):not([data-testid="assistant-composer"]), button:not(:disabled):not([data-testid="assistant-clear-context"]), [href], [tabindex]:not([tabindex="-1"])',
             );
         if (target) {
             target.focus();
@@ -305,7 +331,7 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({authProps}) => {
                         aria-labelledby="assistant-panel-title"
                         data-testid="assistant-panel"
                     >
-                        <AssistantPanel mode={mode} context={snapshot.context} authProps={authProps}
+                        <AssistantPanel mode={mode} context={snapshot.context} authProps={authProps} onMenu={openMenu}
                                         autoFocusComposer={snapshot.userOpened}/>
                     </section>
                 ) : (
@@ -316,7 +342,7 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({authProps}) => {
                         aria-labelledby="assistant-panel-title"
                         data-testid="assistant-panel"
                     >
-                        <AssistantPanel mode={mode} context={snapshot.context} authProps={authProps}
+                        <AssistantPanel mode={mode} context={snapshot.context} authProps={authProps} onMenu={openMenu}
                                         autoFocusComposer={snapshot.userOpened}/>
                     </section>
                 )

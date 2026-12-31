@@ -279,7 +279,9 @@ describe('JobMatchPanel', () => {
             expect(link).not.toBeNull();
             const reasons = screen.getByTestId('job-reasons-42');
             expect(reasons).toHaveTextContent('Public company');
-            expect(reasons).toHaveTextContent('Remote');
+            // The place line already says it (issue #619).
+            expect(reasons).not.toHaveTextContent('Remote');
+            expect(jobEl).toHaveTextContent('San Francisco, CA · Remote');
             expect(reasons).toHaveTextContent('Score 4.2');
         });
 
@@ -317,14 +319,32 @@ describe('JobMatchPanel', () => {
             expect(link).not.toBeNull();
             const reasons = screen.getByTestId('org-reasons-7');
             expect(reasons).toHaveTextContent('Public company');
-            expect(reasons).toHaveTextContent('Remote');
+            // "Public · Remote" is the details line (issue #619).
+            expect(reasons).not.toHaveTextContent('Remote');
+            expect(orgEl).toHaveTextContent('Public · Remote');
+        });
+
+        test('a match whose only reason repeats its line has no reason row; no place prints no line (#619)', async () => {
+            await renderPanel('ok', { count: 1,
+                rankedJobs: [{...sampleJobMatch, location_text: '', is_remote: true, reasons: ['Remote']},
+                    {...sampleJobMatch, listing_id: 43, location_text: '', is_remote: false, reasons: ['Remote']}],
+                rankedOrgs: [{...sampleOrgMatch, reasons: ['Remote']}] });
+            expect(screen.queryByTestId('job-reasons-42')).not.toBeInTheDocument();
+            // The details line leads with the company; with no place it holds nothing else.
+            expect(screen.getByTestId('ranked-job-42').querySelector('small')?.textContent)
+                .toBe(`${sampleJobMatch.employer_name} · Remote`);
+            expect(screen.getByTestId('ranked-job-43').querySelector('small')?.textContent)
+                .toBe(sampleJobMatch.employer_name);
+            expect(screen.getByTestId('job-reasons-43')).toHaveTextContent('Remote');
+            expect(screen.queryByTestId('org-reasons-7')).not.toBeInTheDocument();
         });
 
         test.each(['javascript:alert(1)', 'data:text/html,x', '/about', ''])(
             'a ranked job with the address %p keeps its title as text, without a link (#587)', async (url) => {
                 await renderPanel('ok', { count: 1, rankedJobs: [{...sampleJobMatch, canonical_url: url}] });
                 const jobEl = screen.getByTestId('ranked-job-42');
-                expect(jobEl.querySelector('a')).toBeNull();
+                // The only link left is CRank's own company page.
+                expect(jobEl.querySelector('a:not([href^="/?company="])')).toBeNull();
                 expect(within(jobEl).getByText('Senior Engineer')).toHaveClass('fw-bold');
                 expect(within(jobEl).getByText('Senior Engineer')).not.toHaveClass('job-match-name');
                 expect(jobEl).toHaveTextContent('Acme Corp');
@@ -334,7 +354,8 @@ describe('JobMatchPanel', () => {
             'a ranked company with the address %p keeps its name as text, without a link (#587)', async (url) => {
                 await renderPanel('ok', { count: 1, rankedOrgs: [{...sampleOrgMatch, url}] });
                 const orgEl = screen.getByTestId('ranked-org-7');
-                expect(orgEl.querySelector('a')).toBeNull();
+                expect(orgEl.querySelector('a:not([href^="/?company="])')).toBeNull();
+                expect(within(orgEl).queryByRole('link', {name: /Website/})).toBeNull();
                 expect(within(orgEl).getByText('Acme Corp')).toHaveClass('fw-bold');
                 expect(orgEl).toHaveTextContent('Public');
             });
@@ -355,10 +376,10 @@ describe('JobMatchPanel', () => {
             await renderPanel('ok', { count: 1, rankedJobs: [sampleJobMatch], rankedOrgs: [sampleOrgMatch] });
             const org = screen.getByTestId('ranked-org-7');
             const label = within(org).getByText(MATCH_TERMS.prioritiesMet.label);
-            expect(label).toHaveAttribute('title', MATCH_TERMS.prioritiesMet.meaning);
+            expect(label.closest('.job-match-figure-label')).toHaveAttribute('title', MATCH_TERMS.prioritiesMet.meaning);
             expect(within(org).queryByText(MATCH_TERMS.fit.label)).toBeNull();
             expect(org).not.toHaveTextContent('/ 100');
-            expect(within(screen.getByTestId('ranked-job-42')).getByText(MATCH_TERMS.fit.label)).toBeInTheDocument();
+            expect(within(screen.getByTestId('ranked-job-42')).getByText(MATCH_TERMS.fit.label, {selector: '.visually-hidden'})).toBeInTheDocument();
         });
 
         test('companies keep the server order, with the tie shown by the rating beside the figure', async () => {
@@ -385,12 +406,14 @@ describe('JobMatchPanel', () => {
             await renderPanel('ok', { count: 1, rankedJobs: [sampleJobMatch], rankedOrgs: [sampleOrgMatch] });
             const org = screen.getByTestId('ranked-org-7');
             const label = within(org).getByText(MATCH_TERMS.averageRating.label);
-            expect(label).toHaveAttribute('title', MATCH_TERMS.averageRating.meaning);
-            const labels = (row: HTMLElement) => Array.from(row.querySelectorAll('.job-match-figure-label')).map((el) => el.textContent);
+            expect(label.closest('.job-match-figure-label')).toHaveAttribute('title', MATCH_TERMS.averageRating.meaning);
+            // The full term is what assistive technology reads; the short one is what is drawn.
+            const labels = (row: HTMLElement) => Array.from(row.querySelectorAll('.job-match-figure-label > .visually-hidden')).map((el) => el.textContent);
             expect(labels(org)).toEqual(['Priorities met', 'Average rating', 'Requirement coverage']);
             const job = screen.getByTestId('ranked-job-42');
             expect(labels(job)).toEqual(['Average rating', 'Fit', 'Requirement coverage']);
-            expect(within(job).getByText(MATCH_TERMS.averageRating.label)).toHaveAttribute('title', MATCH_TERMS.averageRating.meaning);
+            expect(within(job).getByText(MATCH_TERMS.averageRating.label).closest('.job-match-figure-label'))
+                .toHaveAttribute('title', MATCH_TERMS.averageRating.meaning);
             expect(screen.queryByText(/Company score/)).toBeNull();
         });
 
@@ -468,7 +491,8 @@ describe('JobMatchPanel', () => {
         test('an older server that sends no figure reads as "—" and the list makes no claim about its order', async () => {
             const {priorities_met: _omitted, ...withoutFigure} = sampleOrgMatch;
             await renderPanel('ok', { count: 1, rankedOrgs: [withoutFigure as typeof sampleOrgMatch, {...withoutFigure, organization_id: 8, name: 'Birch Labs'} as typeof sampleOrgMatch] });
-            expect(screen.getByTestId('org-7-priorities-met')).toHaveTextContent('—');
+            expect(screen.getByTestId('shared-org-figures')).toHaveTextContent('Priorities met not available');
+            expect(screen.queryByTestId('org-7-priorities-met')).toBeNull();
             expect(screen.queryByTestId('ranked-org-order-note')).toBeNull();
         });
 
@@ -695,8 +719,8 @@ describe('JobMatchPanel', () => {
             const explore = screen.getByTestId('action-explore_companies');
             expect(explore).toBeInTheDocument();
             expect(explore).toHaveClass('btn-primary');
-            expect(screen.getByTestId('action-suggest_company')).toHaveClass('btn-outline-info');
-            expect(screen.getByTestId('action-help')).toHaveClass('btn-outline-info');
+            expect(screen.getByTestId('action-suggest_company')).toHaveClass('btn-outline-primary');
+            expect(screen.getByTestId('action-help')).toHaveClass('btn-outline-primary');
         });
 
         test('source_disabled: shows appropriate copy and actions', async () => {
@@ -1018,10 +1042,11 @@ describe('JobMatchPanel combined states (#476)', () => {
         expect(screen.getByTestId('empty-state-partial_coverage')).toBeInTheDocument();
     });
 
-    test('no_matches renders active constraints, inventory facts, and preview', async () => {
+    test('no_matches has one button and a chat link, with inventory facts and preview', async () => {
         await renderPanel('no_matches', {
             statusOverrides: {
-                actions: ['chat', 'explore_companies', 'suggest_company', 'help'],
+                actions: ['edit_priorities', 'chat'],
+                // Still sent by the server; the priorities above the panel already say it.
                 active_constraints: ['Minimum salary 150,000', 'Excluded companies: acme'],
                 inventory: {active_listings: 3, last_success_at: '2026-09-14T10:00:00Z', age_hours: 2.5},
                 relaxation_preview: {
@@ -1032,9 +1057,7 @@ describe('JobMatchPanel combined states (#476)', () => {
             },
         });
         expect(screen.getByTestId('empty-state-no_matches')).toBeInTheDocument();
-        const constraints = screen.getByTestId('active-constraints');
-        expect(constraints).toHaveTextContent('Minimum salary 150,000');
-        expect(constraints).toHaveTextContent('Excluded companies: acme');
+        expect(screen.queryByText(/Minimum salary 150,000/)).toBeNull();
         expect(screen.getByTestId('inventory-facts')).toHaveTextContent('3 active listings checked');
         // Round-1 visual critique: the preview names the concrete dimension
         // and carries an exact bounded count — no vague "about".
@@ -1042,9 +1065,9 @@ describe('JobMatchPanel combined states (#476)', () => {
             'Broadening work location (currently Remote) would surface 4 more listings.',
         );
         expect(screen.getByTestId('relaxation-preview').textContent).not.toContain('about');
-        // The recommended first action is primary; the rest are secondary.
-        expect(screen.getByTestId('action-chat')).toHaveClass('btn-primary');
-        expect(screen.getByTestId('action-explore_companies')).toHaveClass('btn-outline-info');
+        expect(screen.getByTestId('action-edit_priorities')).toHaveClass('btn-primary');
+        expect(screen.getByTestId('action-chat')).toHaveClass('btn-link');
+        expect(screen.getByTestId('action-chat')).not.toHaveClass('btn-primary');
     });
 
     test('chat action becomes a secondary Focus assistant affordance while the panel is open', async () => {
@@ -1060,7 +1083,7 @@ describe('JobMatchPanel combined states (#476)', () => {
         const chat = screen.getByTestId('action-chat');
         expect(chat).toHaveTextContent('Focus assistant');
         expect(chat).toHaveAccessibleName('Focus assistant');
-        expect(chat).toHaveClass('btn-outline-info', 'job-match-focus-assistant');
+        expect(chat).toHaveClass('btn-link', 'job-match-focus-assistant');
         expect(chat).not.toHaveClass('btn-primary');
         const help = screen.getByTestId('action-help');
         expect(help).toHaveTextContent('View help');
@@ -1237,8 +1260,8 @@ describe('JobMatchPanel signed-out state (issue #465)', () => {
         render(<JobMatchPanel isAuthenticated={false} signInUrl="/accounts/login/?next=%2Fchat%2F"/>);
 
         expect(screen.getByTestId('job-match-signed-out')).toHaveTextContent(/sign in to see personalized job matches/i);
-        const cta = screen.getByTestId('job-match-sign-in-cta');
-        expect(cta).toHaveAttribute('href', '/accounts/login/?next=%2Fchat%2F');
+        // The page rendered signed out has its own sign-in button (issue #619).
+        expect(screen.queryByTestId('job-match-sign-in-cta')).toBeNull();
         expect(screen.queryByTestId('job-match-loading')).not.toBeInTheDocument();
 
         // Give any (wrongly issued) fetch a tick to fire, then assert it
@@ -1431,12 +1454,13 @@ describe('JobMatchPanel round-3 visual fixes (type hierarchy + grids)', () => {
         expect(buttons.length).toBe(4);
     });
 
-    test('loading spinner carries the emphasised sky/cyan class', () => {
+    test('loading shows one spinner, on the header button, over three row-shaped placeholders', () => {
         (global.fetch as jest.Mock).mockReturnValue(new Promise(() => {}));
         render(<JobMatchPanel/>);
-        const loading = screen.getByTestId('job-match-loading');
-        const spinner = loading.querySelector('svg.job-match-loading-spinner');
-        expect(spinner).not.toBeNull();
+        const panel = screen.getByTestId('job-match-panel');
+        expect(panel.querySelectorAll('svg[data-icon="spinner"]')).toHaveLength(1);
+        expect(panel.querySelectorAll('.job-match-skeleton-row')).toHaveLength(3);
+        expect(screen.getByTestId('job-match-loading')).toHaveTextContent('Loading your match status…');
     });
 
     test('each score figure is a labelled mini-grid cell with tabular value for stable baselines', async () => {
@@ -2040,9 +2064,10 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
         await showResults();
         const card = screen.getByTestId('ranked-job-42');
         const legend = screen.getByTestId('job-match-legend') as HTMLDetailsElement;
-        legend.open = true;
         const button = screen.getByTestId('job-match-refresh');
         button.focus();
+        // Opened after: focus moving to another control closes it (issue #619).
+        legend.open = true;
         let release!: () => void;
         const gate = new Promise<void>((resolve) => { release = resolve; });
         const original = ranked;
@@ -2722,7 +2747,7 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
         test('a visitor who never signed in sees the existing copy, also after a failed first load of the login page', async () => {
             render(<JobMatchPanel isAuthenticated={false}/>);
             expect(screen.getByTestId('job-match-signed-out')).toHaveTextContent(VISITOR);
-            expect(screen.getByTestId('job-match-sign-in-cta')).toHaveTextContent('Sign in to save your search');
+            expect(screen.queryByTestId('job-match-sign-in-cta')).toBeNull();
             cleanup();
             ranked = redirected;
             render(<JobMatchPanel/>);
@@ -2822,7 +2847,7 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
             // Signed out again by the page: a plain sign-out, not an ended session.
             view.rerender(<JobMatchPanel isAuthenticated={false}/>);
             expect(await screen.findByTestId('job-match-signed-out')).toHaveTextContent(VISITOR);
-            expect(screen.getByTestId('job-match-sign-in-cta')).toHaveTextContent('Sign in to save your search');
+            expect(screen.queryByTestId('job-match-sign-in-cta')).toBeNull();
         });
 
         test('the ended wording is cleared when private state is purged and the hydration says signed out', async () => {
@@ -3168,5 +3193,286 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
             expect(screen.getAllByRole('status').filter((el) => el.classList.contains('alert'))).toHaveLength(1);
             expect(screen.getByTestId('unsupported-notice')).toBeInTheDocument();
         });
+    });
+});
+
+describe('compact match rows (issue #619)', () => {
+    beforeEach(() => {
+        global.fetch = jest.fn();
+    });
+
+    const LONG_TITLE = 'Principal Distributed Systems Reliability Engineer, Observability and Incident Response Platform';
+    const LONG_NAME = 'The Extraordinarily Long Named Cooperative for Applied Infrastructure Research';
+    const job = (id: number, over: Record<string, unknown> = {}) => ({
+        ...sampleJobMatch, listing_id: id, fit_score: 62, company_score: 4.8, coverage: 1, ...over,
+    });
+    const org = (id: number, over: Record<string, unknown> = {}) => ({
+        ...sampleOrgMatch, organization_id: id, priorities_met: {met: 1, counted: 1}, company_score: 4.6, coverage: 1, ...over,
+    });
+
+    test('a figure every row shares is said once, and one that differs stays on the rows', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1), job(2, {company_score: 3.9})]});
+        const shared = screen.getByTestId('shared-job-figures');
+        expect(shared).toHaveTextContent('Every listing: Fit 62.0 / 100 · Requirement coverage 100%');
+        expect(shared).not.toHaveTextContent('Average rating');
+        expect(screen.getByTestId('job-1-company-score')).toHaveTextContent('4.8 / 5');
+        expect(screen.getByTestId('job-2-company-score')).toHaveTextContent('3.9 / 5');
+        expect(screen.queryByTestId('job-1-fit-score')).toBeNull();
+        expect(screen.queryByTestId('job-2-coverage')).toBeNull();
+    });
+
+    test('values that only round alike are not called the same, and each list folds its own', async () => {
+        await renderPanel('ok', {count: 2,
+            rankedJobs: [job(1, {coverage: 0.999}), job(2)],
+            rankedOrgs: [org(7), org(8, {priorities_met: {met: 1, counted: 2}})]});
+        expect(screen.getByTestId('job-1-coverage')).toHaveTextContent('100%');
+        expect(screen.getByTestId('shared-org-figures'))
+            .toHaveTextContent('Every company: Average rating 4.6 / 5 · Requirement coverage 100%');
+        expect(screen.getByTestId('org-7-priorities-met')).toHaveTextContent('1 of 1');
+        expect(screen.getByTestId('org-8-priorities-met')).toHaveTextContent('1 of 2');
+    });
+
+    test('a figure missing on one row only is shown on every row', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1), job(2, {company_score: null})]});
+        expect(screen.getByTestId('job-1-company-score')).toHaveTextContent('4.8 / 5');
+        expect(screen.getByTestId('job-2-company-score')).toHaveTextContent('—');
+    });
+
+    test('a single row keeps its own figures', async () => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1)]});
+        expect(screen.queryByTestId('shared-job-figures')).toBeNull();
+        expect(screen.getByTestId('job-1-coverage')).toHaveTextContent('100%');
+    });
+
+    test('rows with every figure shared keep no empty figure list', async () => {
+        await renderPanel('ok', {count: 2, rankedOrgs: [org(7), org(8)]});
+        expect(screen.queryByRole('list', {name: 'Match figures'})).toBeNull();
+    });
+
+    test('company names open CRank’s page, the website is its own safe link, and titles open the posting', async () => {
+        await renderPanel('ok', {count: 2,
+            rankedJobs: [job(1, {title: LONG_TITLE, employer_name: LONG_NAME, organization_id: 31}), job(2, {organization_id: null})],
+            rankedOrgs: [org(31, {name: LONG_NAME, url: 'https://long.example.test'})]});
+        const row = screen.getByTestId('ranked-org-31');
+        expect(within(row).getByRole('link', {name: `View company: ${LONG_NAME}`})).toHaveAttribute('href', '/?company=31');
+        const site = within(row).getByRole('link', {name: `Website of ${LONG_NAME} (opens in a new tab)`});
+        expect(site).toHaveAttribute('href', 'https://long.example.test/');
+        expect(site).toHaveAttribute('rel', 'noopener noreferrer');
+        const first = screen.getByTestId('ranked-job-1');
+        expect(within(first).getByRole('link', {name: `View company: ${LONG_NAME}`})).toHaveAttribute('href', '/?company=31');
+        expect(within(first).getByRole('link', {name: `Open listing for ${LONG_TITLE} (opens in a new tab)`}))
+            .toHaveAttribute('target', '_blank');
+        // No company record: the employer is plain text.
+        expect(within(screen.getByTestId('ranked-job-2')).queryByRole('link', {name: /View company/})).toBeNull();
+        const correction = within(row).getByRole('button', {name: `Suggest a correction for ${LONG_NAME}`});
+        expect(correction).toHaveAttribute('title', 'Suggest a correction');
+    });
+
+    test('on a row with chips the chips carry the reasons, and no badge repeats them', async () => {
+        const requirements = [
+            {path: 'work_location.modes', status: 'match', observed: 'remote', source_kind: 'profile', evidence_status: {state: 'profile', last_verified_at: null, source_domain: null}},
+            {path: 'industry', status: 'mismatch', observed: 'software'},
+            {path: 'funding_stage', status: 'unknown', observed: null},
+        ];
+        await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {rto_policy: 'H', reasons: ['Remote', 'Public company'], requirements})]});
+        const row = screen.getByTestId('ranked-org-7');
+        expect(within(row).getByTestId('requirement-work_location.modes')).toHaveTextContent('✓ Remote · • Profile data');
+        expect(within(row).getByTestId('requirement-work_location.modes')).toHaveAccessibleName('Work mode: Remote: match, Profile data');
+        expect(within(row).queryByTestId('org-reasons-7')).not.toBeInTheDocument();
+        expect(row.querySelector('.badge')).toBeNull();
+        expect(within(row).getAllByRole('listitem').filter((item) => item.hasAttribute('data-status'))).toHaveLength(3);
+    });
+
+    test('a job with neither a fit nor a blended score reads as a dash', async () => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1, {fit_score: null, score: null})]});
+        expect(screen.getByTestId('job-1-fit-score')).toHaveTextContent('—');
+    });
+
+    test('Focus assistant stays a button outside the no-matches state', async () => {
+        openAssistant();
+        await renderPanel('no_preferences', {statusOverrides: {actions: ['edit_priorities', 'chat']}});
+        expect(screen.getByTestId('action-chat')).toHaveClass('btn-outline-primary', 'job-match-focus-assistant');
+        closeAssistant();
+    });
+
+    // [path, status, observed, the chip's visible words, its accessible name]
+    test.each([
+        ['compensation.minimum_salary', 'match', 185000, 'Salary $185,000+', 'Minimum salary: $185,000+: match'],
+        ['compensation.minimum_salary', 'mismatch', 90000, 'Minimum salary', 'Minimum salary: mismatch'],
+        ['compensation.minimum_salary', 'mismatch', 'EUR', 'Minimum salary', 'Minimum salary: mismatch'],
+        ['compensation.minimum_salary', 'match', 'a lot', 'Minimum salary', 'Minimum salary: match'],
+        ['compensation.equity_minimum_percent', 'match', 0.5, 'Equity: 0.5%+', 'Equity: 0.5%+: match'],
+        ['compensation.equity_minimum_percent', 'mismatch', 0.1, 'Equity: 0.1%', 'Equity: 0.1%: mismatch'],
+        ['compensation.require_public_company', 'match', 'P', 'Public company', 'Public company: match'],
+        ['work_location.modes', 'match', 'in-office', 'In-office', 'Work mode: In-office: match'],
+        ['work_location.modes', 'mismatch', 'hybrid', 'Work mode: Hybrid', 'Work mode: Hybrid: mismatch'],
+        ['work_location.modes', 'match', 'anywhere', 'Work mode', 'Work mode: match'],
+        ['work_location.modes', 'unknown', 'remote', 'Work mode', 'Work mode: unknown'],
+        ['work_location.countries', 'match', 'united states', 'United States', 'Country: United States: match'],
+        ['work_location.countries', 'match', 'us', 'US', 'Country: US: match'],
+        ['work_location.countries', 'mismatch', 'Sydney, Australia', 'Country', 'Country: mismatch'],
+        ['geography.regions', 'match', 'new york', 'New York', 'Region: New York: match'],
+        ['geography.remote_friendly', 'match', true, 'Remote-friendly', 'Remote-friendly: match'],
+        ['funding_stage', 'match', 'd', 'Series D', 'Funding stage: Series D: match'],
+        ['funding_stage', 'mismatch', 'series b', 'Funding stage: Series B', 'Funding stage: Series B: mismatch'],
+        ['industry', 'match', 'fintech', 'Industry: fintech', 'Industry: fintech: match'],
+        ['industry', 'mismatch', 'retail', 'Industry', 'Industry: mismatch'],
+        ['culture', 'match', 'work life balance', 'Culture: work life balance', 'Culture: work life balance: match'],
+        ['culture', 'match', '', 'Culture', 'Culture: match'],
+    ])('a %s chip (%s %p) says what was decided and keeps its full name', async (path, status, observed, shown, spoken) => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1, {currency: 'USD', requirements: [{path, status, observed}]})]});
+        const chip = screen.getByTestId(`requirement-${path}`);
+        expect(chip.textContent?.replace(/^. /, '')).toBe(shown);
+        expect(chip).toHaveAccessibleName(spoken);
+    });
+
+    test.each([['EUR', 'Salary EUR 185,000+'], [undefined, 'Salary 185,000+']])(
+        'a salary chip is in the currency the server names (%p), and guesses none', async (currency, shown) => {
+            await renderPanel('ok', {count: 1, rankedJobs: [job(1, {
+                currency, requirements: [{path: 'compensation.minimum_salary', status: 'match', observed: 185000}],
+            })]});
+            expect(screen.getByTestId('requirement-compensation.minimum_salary')).toHaveTextContent(shown);
+        });
+
+    test('a company row leaves out the unanswered priorities it is never checked for, and keeps any that was decided', async () => {
+        const requirements = [
+            {path: 'compensation.minimum_salary', status: 'unknown', observed: null, counted: false},
+            {path: 'industry', status: 'match', observed: 'fintech', counted: false},
+            {path: 'funding_stage', status: 'unknown', observed: null, counted: true},
+        ];
+        await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {requirements})]});
+        const row = screen.getByTestId('ranked-org-7');
+        expect(within(row).queryByTestId('requirement-compensation.minimum_salary')).not.toBeInTheDocument();
+        expect(within(row).getByTestId('requirement-industry')).toBeInTheDocument();
+        expect(within(row).getByTestId('requirement-funding_stage')).toBeInTheDocument();
+        expect(screen.getByTestId('ranked-org-order-note')).toHaveTextContent('not counted: Minimum salary and Industry.');
+    });
+
+    test('a company row whose chips are all left out prints no empty cell', async () => {
+        const requirements = [{path: 'industry', status: 'unknown', observed: null, counted: false}];
+        await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {requirements})]});
+        expect(screen.getByTestId('ranked-org-7').querySelector('.job-match-extras')).toBeNull();
+    });
+
+    test('with nothing saved, rows print neither coverage nor priorities met', async () => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1, {requirements: []})], rankedOrgs: [org(7, {requirements: []})]});
+        expect(screen.getByTestId('job-1-company-score')).toBeInTheDocument();
+        expect(screen.queryByTestId('job-1-coverage')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('org-7-coverage')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('org-7-priorities-met')).not.toBeInTheDocument();
+        expect(screen.getByTestId('org-7-company-score')).toBeInTheDocument();
+    });
+
+    test('each list prints its figure labels once, hidden from assistive technology, without the shared ones', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1, {fit_score: 80}), job(2, {fit_score: 62})]});
+        const columns = screen.getByTestId('ranked-job-matches').querySelector('.job-match-columns') as HTMLElement;
+        expect(columns).toHaveAttribute('aria-hidden', 'true');
+        expect(Array.from(columns.querySelectorAll('.job-match-figure')).map((el) => el.textContent)).toEqual(['Fit']);
+        const label = screen.getByTestId('ranked-job-1').querySelector('.job-match-figure-label') as HTMLElement;
+        expect(label.querySelector('.job-match-figure-short')).toHaveAttribute('aria-hidden', 'true');
+        expect(label.querySelector('.visually-hidden')).toHaveTextContent('Fit');
+    });
+
+    test('a job title that opens a new tab is marked, and one with no link is not', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1), job(2, {canonical_url: ''})]});
+        const mark = screen.getByTestId('ranked-job-1').querySelector('.job-match-title-out');
+        expect(mark).toHaveAttribute('aria-hidden', 'true');
+        expect(screen.getByTestId('ranked-job-2').querySelector('.job-match-title-out')).toBeNull();
+    });
+
+    test('a figure some rows do not carry is not called shared', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1), job(2, {requirements: []})]});
+        expect(screen.getByTestId('job-1-coverage')).toBeInTheDocument();
+        expect(screen.queryByTestId('job-2-coverage')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Every listing:.*Requirement coverage/)).not.toBeInTheDocument();
+    });
+
+    test('a mode reason with no chip that judges it stays a badge', async () => {
+        await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {rto_policy: 'H', reasons: ['Remote']})]});
+        expect(screen.getByTestId('org-reasons-7')).toHaveTextContent('Remote');
+    });
+
+    // A matched place arrives lower-cased and without punctuation; the server
+    // finds it by substring (review and visual round, issue #619).
+    test.each([
+        ['austin tx', 'Austin, TX', 'Austin, TX'],
+        ['são paulo', 'São Paulo, Brazil', 'São Paulo'],
+        ['zürich', 'Zürich, Switzerland', 'Zürich'],
+        ['goa', 'Panaji, Goa, India', 'Goa'],
+        ['us', 'Austin, TX, US', 'US'],
+        ['us', 'Columbus, OH', 'US'],
+        ['united states', 'Remote (United States)', 'United States'],
+        // The same words where the listing does not hold them.
+        ['austin tx', 'Remote', 'Austin Tx'],
+        ['são paulo', '', 'São Paulo'],
+        ['zürich', '', 'Zürich'],
+        ['goa', '', 'Goa'],
+        ['us', 'Austin, TX', 'US'],
+        ['united states', '', 'United States'],
+        // Never read out of the middle of a word.
+        ['us', 'Houston, TX', 'US'],
+        ['goa', 'Goat Rock, CA', 'Goa'],
+        ['winston-salem', '', 'Winston-Salem'],
+        ['washington d c', 'Washington, D.C.', 'Washington, D.C'],
+    ])('a place chip for %p beside %p reads %p', async (observed, written, shown) => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1, {
+            location_text: written,
+            requirements: [{path: 'geography.regions', status: 'match', observed}],
+        })]});
+        const chip = screen.getByTestId('requirement-geography.regions');
+        expect(chip.textContent?.replace(/^. /, '')).toBe(shown);
+        expect(chip).toHaveAccessibleName(`Region: ${shown}: match`);
+    });
+
+    test('the open labels panel closes on Escape, and when focus or a press goes elsewhere', async () => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1)]});
+        const legend = screen.getByTestId('job-match-legend') as HTMLDetailsElement;
+        const link = within(legend).getByText('What these labels mean');
+        const elsewhere = screen.getByTestId('job-match-refresh');
+        const open = () => { legend.open = true; };
+
+        open();
+        // Inside it: neither focus nor a press closes it, and other keys do nothing.
+        fireEvent.focusIn(link);
+        fireEvent.pointerDown(within(legend).getByText('Requirement chips'));
+        // Where that press leaves focus on the page: on an ancestor of the panel.
+        fireEvent.focusIn(document.body);
+        fireEvent.keyDown(link, {key: 'a'});
+        expect(legend.open).toBe(true);
+        fireEvent.keyDown(document.body, {key: 'Escape'});
+        expect(legend.open).toBe(false);
+        expect(link).toHaveFocus();
+
+        open();
+        fireEvent.focusIn(elsewhere);
+        expect(legend.open).toBe(false);
+
+        open();
+        fireEvent.pointerDown(document.body);
+        expect(legend.open).toBe(false);
+
+        // Focus landing in the assistant (the chat takes it after a reply) leaves it open.
+        const assistant = document.createElement('div');
+        assistant.id = 'assistant-panel';
+        assistant.innerHTML = '<textarea></textarea>';
+        document.body.appendChild(assistant);
+        open();
+        fireEvent.focusIn(assistant.querySelector('textarea')!);
+        expect(legend.open).toBe(true);
+        // One Escape closes one thing: the drawer's listener does not hear it.
+        const drawer = jest.fn();
+        document.addEventListener('keydown', drawer);
+        fireEvent.keyDown(assistant.querySelector('textarea')!, {key: 'Escape'});
+        expect(legend.open).toBe(false);
+        expect(drawer).not.toHaveBeenCalled();
+        fireEvent.keyDown(document.body, {key: 'Escape'});
+        expect(drawer).toHaveBeenCalledTimes(1);
+        document.removeEventListener('keydown', drawer);
+        assistant.remove();
+
+        // Closed, Escape takes focus from nobody.
+        elsewhere.focus();
+        fireEvent.keyDown(elsewhere, {key: 'Escape'});
+        expect(elsewhere).toHaveFocus();
     });
 });

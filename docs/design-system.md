@@ -68,7 +68,7 @@ they move above the name only when the name does not fit beside them.
 
 | Piece | Class | Notes |
 | --- | --- | --- |
-| Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, then `.company-view-controls` (Back to results and the Assistant slot, one item that wraps as one). Up to 36rem of view width, and on phones, the controls are first by CSS `order`; the heading stays first in the DOM because it takes focus. On phones Back is only as wide as its text. A name longer than `ACTION_NAME_MAX` is a 1.25rem heading below 46rem of view width; a long joined name may break before an inner capital |
+| Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, then `.company-view-controls` (Back to results, or Back to job matches, and the Assistant slot, one item that wraps as one). Up to 36rem of view width, and on phones, the controls are first by CSS `order`; the heading stays first in the DOM because it takes focus. On phones Back is only as wide as its text. A name longer than `ACTION_NAME_MAX` is a 1.25rem heading below 46rem of view width; a long joined name may break before an inner capital |
 | Back to results | `.company-view-back` | The same style as the Assistant entry. Every outline button in the view has the same `#64748b` edge |
 | Details row | `.company-view-details` | Funding round, office policy, website: a decorative icon, a hidden label, the value and, for the first two, an evidence badge as tall as a chip. An item without a value is not rendered. Stacks up to 29.5rem of view width; from there to 43rem it is a two-column grid, so a badge arriving does not change how many items share a line |
 | Chips | `.company-view-chips` > `.crank-chips--wrap` | `EvidenceChips wrap`: all chips, wrapping, never "+N"; then "Checked <date>". No vesting chip (vesting has its own cell). While the record loads, the list row's own chips are shown |
@@ -128,7 +128,7 @@ Headings: every page H1 is 1.75rem/700 (Rankings, Help, Privacy, company, Job Se
 `.readable-page-container` h2 is 1.375rem/600 and h3 1.125rem/600, so the H1 is always the
 largest. On a company page the H1 is visually hidden, the company name takes its place
 (28px/700) and the Assistant pill sits in `.company-view-header` (no empty strip); Job Search uses `.page-title-row` (h1 + slot).
-The panel title reads "Assistant"; the phone sheet hides its x while "Back to results" shows.
+The panel title reads "Assistant"; the phone sheet hides its x while "Back to results" shows (see Job Search and the phone assistant sheet).
 
 The Assistant entry never floats over content: wide screens put it in the page's
 title row (`[data-assistant-slot="title"]`), phones in the top bar beside Menu
@@ -155,6 +155,43 @@ line while labels load), an explanatory empty state with one action
 Signed out, the rail and the mobile menu each show exactly one entry in the
 footer: **Sign in** (`/accounts/login/`). Google sign-in is offered on the login
 page itself. Signed-in behaviour (Admin, account label, Logout) is unchanged.
+
+## Job Search and the phone assistant sheet (issue #619)
+
+Measured like the budgets above, signed in with job and company matches.
+
+| Surface | Budget |
+| --- | --- |
+| Job Search title | "Job Search", one line, 28px/700 at 1440, 1280, 375 and 320 |
+| First job title's text, 375x812, sheet closed | top at or above y=580 |
+| Match rows and matches in view, 1440x900 | With four saved priorities, stale facts included: rows at most **88px** and at least **5** matches visible at 1440x900 with the assistant closed, and at least **3** visible as the page loads. A title or company name long enough to wrap adds its own lines; nothing is cut (`e2e/django/job-search.spec.ts`) |
+| Match panel's left edge | the title's left edge, within 1px (assistant closed) |
+| "Remote" on a remote job or company card, requirement chips aside | printed once |
+| Top of the conversation, sheet open at 375px | at or above y=185 without "Back to results", y=229 with it (over the rankings) |
+| Room right of the Assistant pill at 320px | at least 12px |
+
+| Component | Rule |
+| --- | --- |
+| Match row (`.job-match-card`) | One compact bordered row per job or company (`#132131`, `#24364b` border): the title or company name, a details line (a job's leads with its company), requirement chips, figures, then a 44px icon button for "Suggest a correction" (named and with a tooltip). It restacks on the panel's width (container `job-match`): one or two chips sit in an aligned column from 52rem, three or more take their own line, and from 42rem the figure labels are printed once above each list (each row keeps them for screen readers). A job title that opens a new tab carries a ↗. The match panel fills the page's column, with no width cap |
+| Requirement chips | The decided value where it speaks for itself ("Salary $185,000+", "Remote", "Series D"; a salary carries only the currency its listing states, and no symbol when it states none; a place is spelled as the listing writes it), with the priority's name in the accessible name. A row with chips prints no reason badges. A company row leaves out an unanswered priority it is never checked for (the line above the list names them) |
+| Priority chips on Job Search | The value alone where it speaks for itself, the name kept for screen readers and in the tooltip. From 768px title, chips and buttons wrap as one flow; below 576px the chips are one line that scrolls sideways, and wrap while "+N more" is open or there are no matches. A long value wraps inside its chip |
+| Figures with nothing saved | No "Requirement coverage" and no "Priorities met" |
+| Row link targets | The hit area is a layer over the link, not padding. On touch every row link has 44px; with a mouse a job row's title and company areas meet between the two lines (32px and more) |
+| Shared figures | A figure that is identical on every row of a list of two or more is said once beside that list's heading (`Every listing: …`, `Every company: …`), compared on the stored value, not the rounded text. A figure that differs on any row stays on all of them |
+| "Remote" | Said once outside the chips (`placeLine`); a match reason that repeats a word on the place or details line is left out (`unrepeatedReasons`) |
+| Company names | Open CRank's company page (`/?company=<id>`), as on the rankings, on job and company rows. The company's own site is a separate "Website" link (`safeHttpUrl`). Job titles open the posting |
+| Header | Wide: priorities title, chips and buttons share a line, and so do the timestamp and "What these labels mean". Below 576px the subtitle is hidden (Help says messages are saved to the account and private), Reset priorities moves into the editor, and the match panel draws no box of its own |
+| One action | Signed out, the page's own sign-in button is the only one (the match panel and the docked assistant add none). With no matches, "Edit your priorities" is the button and the assistant is a link |
+| Refresh | While a notice has its own refresh button, the header's is hidden unless it holds focus. After a failed or refused re-check it shows, as it is then the only control that reads the lists again |
+| "What these labels mean" open | The definitions lie over the list. Escape closes them and puts focus on the link; focus or a press elsewhere closes them, except focus landing in the assistant (the chat takes it after a reply). With the drawer open, one Escape closes the definitions and the next the assistant |
+| Reset from the editor (phones) | "Keep priorities", or a failed reset, returns to the editor with its draft |
+| Link colour | Links, link buttons and secondary outline buttons in the match panel and assistant replies are `#93c5fd` (hover `#bfdbfe`). No cyan or sky blue |
+| Sheet exit | "Back to results" (or "Back to <Company>") only when the rankings are behind the sheet, on one row with Menu; on Job Search the sheet's close button reads "Job matches"; on Help and Privacy it is Close |
+| Back from a company | A company page loaded from `/chat/` says "Back to job matches" and returns there, also after a reload or a move to another company; in a new tab it opens `/chat/#job-matches`. Opened any other way it says "Back to results". On a phone, that address and a back/forward load of a tab that had closed the assistant leave it closed |
+| Sheet Menu (`.assistant-panel-menu`) | Every phone sheet has a 44px Menu button. It closes the sheet, then opens the navigation drawer with focus inside it; closing the drawer returns focus to the Assistant pill and nothing stays inert |
+| Below 360px | Menu, in the top bar and in the sheet, shows its icon alone and keeps its accessible name |
+| "Conversation" heading | Takes focus, draws no box |
+| Naming | The page is "Job Search", the panel is "Assistant". No reader-visible "Job Search Assistant" or "CRank assistant" |
 
 ## Pages every UI PR must screenshot
 

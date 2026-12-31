@@ -26,7 +26,7 @@ SESSION_EXPIRED_MESSAGE = (
 )
 
 FIRST_VISIT_INTRO = (
-    "Ask the CRank assistant about compensation, remote work, funding, and "
+    "Ask the assistant about compensation, remote work, funding, and "
     "culture across our tracked companies. Sign in to save your conversation "
     "and get personalized job matches."
 )

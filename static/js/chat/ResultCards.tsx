@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
 import EvidenceSummary from '../evidence/EvidenceSummary';
-import {EvidenceSummaryData, fundingRoundLabel, rtoPolicyLabel} from '../labels';
+import {EvidenceSummaryData, fundingRoundLabel, placeLine, rtoPolicyLabel} from '../labels';
 import {parseCompanyId} from '../company/companyId';
 import {openWorkspaceCompany} from '../workspace/store';
 import {safeHttpUrl} from '../safeUrl';
@@ -30,6 +30,7 @@ export function JobCard({job}: {job: JobResult}) {
         ? new Date(job.observed_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})
         : '';
     const listing = safeHttpUrl(job.canonical_url);
+    const place = placeLine(job.location, job.remote);
     return (
         <article
             className="job-card border rounded p-2 mb-2"
@@ -43,8 +44,7 @@ export function JobCard({job}: {job: JobResult}) {
                 {freshness && <small className="text-muted text-nowrap ms-2">{freshness}</small>}
             </div>
             <div className="text-muted small">
-                {job.organization_name}{job.location ? ` · ${job.location}` : ''}
-                {job.remote ? ' · Remote' : ''}
+                {job.organization_name}{place ? ` · ${place}` : ''}
             </div>
             {comp && <div className="small">{comp}</div>}
             {listing && (
@@ -55,7 +55,7 @@ export function JobCard({job}: {job: JobResult}) {
                     className="small d-inline-block mt-1"
                     aria-label={`Open listing for ${job.title} (opens in a new tab)`}
                 >
-                    View listing ↗
+                    View listing<i className="fa-solid fa-arrow-up-right-from-square ms-1" aria-hidden="true"></i>
                 </a>
             )}
         </article>
@@ -141,7 +141,7 @@ export function OrgCard({org}: {org: OrganizationResult}) {
                     rel="noopener noreferrer"
                     aria-label={`Website of ${org.name} (opens in a new tab)`}
                 >
-                    Website <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                    Website<i className="fa-solid fa-arrow-up-right-from-square ms-1" aria-hidden="true"></i>
                 </a>
             )}
             <button

@@ -215,3 +215,19 @@ describe('stored addresses on the cards (issue #587)', () => {
             .toHaveAttribute('target', '_blank');
     });
 });
+
+describe('JobCard says "Remote" once (issue #619)', () => {
+    test.each([
+        ['Remote', true, 'Acme Corp · Remote'],
+        ['Berlin', true, 'Acme Corp · Berlin · Remote'],
+        ['', true, 'Acme Corp · Remote'],
+        ['Berlin', false, 'Acme Corp · Berlin'],
+        ['', false, 'Acme Corp'],
+    ])('location %p with remote %p reads %p', (location, remote, line) => {
+        const {container} = render(<JobCard job={{
+            id: 4, title: 'Engineer', organization_name: 'Acme Corp', location, remote,
+            compensation: null, canonical_url: '', observed_at: null, updated_at: null,
+        }}/>);
+        expect(container.querySelector('.text-muted.small')!.textContent).toBe(line);
+    });
+});
