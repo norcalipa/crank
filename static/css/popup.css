@@ -1714,7 +1714,7 @@ body.app-nav-drawer-open {
     align-items: center;
     gap: .25rem .75rem;
     margin-bottom: .375rem;
-    padding: .375rem .75rem;
+    padding: .375rem .625rem;
     background: #132131;
     border: 1px solid #24364b;
     border-radius: 0.75rem;
@@ -1758,6 +1758,10 @@ body.app-nav-drawer-open {
 }
 /* The rankings' chip size. */
 #job-match-panel .job-match-chip { font-size: .75rem; padding: .0625rem .5rem; }
+/* Three or more chips sit a little closer, so four dated ones still share one
+   line at 1440 in a wide fallback font (DejaVu Sans, common on Linux). */
+#job-match-panel .job-match-card:has(.job-match-chip:nth-child(3)) .job-match-chips { column-gap: .25rem; }
+#job-match-panel .job-match-card:has(.job-match-chip:nth-child(3)) .job-match-chip { padding-inline: .3125rem; column-gap: .1875rem; }
 
 .job-match-figure-short { white-space: nowrap; }
 .job-match-columns { display: none; }
@@ -1779,7 +1783,7 @@ body.app-nav-drawer-open {
     .job-match-columns {
         display: grid;
         column-gap: .75rem;
-        padding: 0 calc(.75rem + 1px);
+        padding: 0 calc(.625rem + 1px);
         margin-bottom: .125rem;
         color: rgba(248, 249, 250, 0.75);
         font-size: .6875rem;
