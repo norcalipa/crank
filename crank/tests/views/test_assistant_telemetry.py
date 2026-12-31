@@ -405,18 +405,18 @@ def job_search_view_module():
 
 
 class HostileInputTests(_Base):
-    def test_client_request_id_and_prompt_never_reach_new_relic(self):
+    def test_client_request_id_and_prompt_never_reach_telemetry(self):
         conv = self.start()
-        with patch("crank.services.monitoring.newrelic.agent.record_custom_event") as nr:
+        with patch("crank.telemetry.emit") as emit:
             with self.run_with(_reply("a reply with user@example.com", results=_results())):
                 self.submit(conv, HTTP_X_REQUEST_ID="https://evil.example/x?u=user:42")
             with patch.object(JobSearchService, "run_turn", side_effect=ServiceTimeout("remote jobs in sf")):
                 self.submit(conv, HTTP_X_REQUEST_ID="user:42")
-        self.assertTrue(nr.call_args_list)
-        blob = json.dumps([c.args[1] for c in nr.call_args_list])
+        self.assertTrue(emit.call_args_list)
+        blob = json.dumps([c.args[1] for c in emit.call_args_list])
         for needle in ("evil.example", "user:42", "user@example.com", "remote jobs in sf"):
             self.assertNotIn(needle, blob)
-        for call in nr.call_args_list:
+        for call in emit.call_args_list:
             payload = call.args[1]
             self.assertNotIn("correlation_id", payload)
             for key, value in payload.items():
@@ -425,10 +425,10 @@ class HostileInputTests(_Base):
     def test_uuid_request_id_is_kept(self):
         conv = self.start()
         rid = str(uuid.uuid4())
-        with patch("crank.services.monitoring.newrelic.agent.record_custom_event") as nr:
+        with patch("crank.telemetry.emit") as emit:
             with patch.object(JobSearchService, "run_turn", side_effect=ServiceTimeout("x")):
                 self.submit(conv, HTTP_X_REQUEST_ID=rid)
-        self.assertTrue(any(c.args[1].get("correlation_id") == rid for c in nr.call_args_list))
+        self.assertTrue(any(c.args[1].get("correlation_id") == rid for c in emit.call_args_list))
 
 
 class FirstResultConcurrencyTest(TransactionTestCase):

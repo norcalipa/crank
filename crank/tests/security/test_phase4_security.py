@@ -321,7 +321,7 @@ class AgenticEndToEndSecurityTests(TestCase):
 
     def test_event_allowlist_never_emits_sensitive_fields(self):
         run = AgentRun.objects.create(run_type=AgentRun.RunType.NOOP, status=AgentRun.Status.RUNNING)
-        with patch("crank.services.agent_runs.monitoring.record_event"), patch("crank.services.agent_runs.newrelic.agent.record_custom_event") as event:
+        with patch("crank.services.agent_runs.monitoring.record_event"), patch("crank.telemetry.emit") as event:
             agent_runs.record_agent_event(
                 run,
                 "hostile",
@@ -332,7 +332,8 @@ class AgenticEndToEndSecurityTests(TestCase):
         payload = event.call_args.args[1]
         assert "prompt" not in payload
         assert payload["counts"] == {"items_seen": 2}
-        assert "secret-value" not in payload["error_summary"]
+        assert "error_summary" not in payload
+        assert "secret-value" not in str(payload)
 
     def test_user_delete_cascades_preferences_conversations_and_matches(self):
         preferences.apply_patch_to_user(self.alice, {"set": {"notes": "delete me"}})

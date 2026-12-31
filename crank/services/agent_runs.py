@@ -3,7 +3,7 @@
 """Run lifecycle service for scheduled agent work.
 
 Centralizes the database-backed overlap guard, run persistence, sanitized error
-handling, structured lifecycle logs, and New Relic run events. Future scheduled
+handling, structured lifecycle logs, and run telemetry records. Future scheduled
 commands (score gathering, job matching) reuse this contract instead of
 reimplementing idempotent run semantics.
 """
@@ -11,11 +11,11 @@ import logging
 import re
 from datetime import timedelta
 
-import newrelic.agent
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from crank import telemetry
 from crank.models.agent_run import AgentRun, acquire_advisory_lock, release_advisory_lock
 from crank.services import monitoring
 
@@ -25,7 +25,7 @@ logger = logging.getLogger("agent_runs")
 ERROR_SUMMARY_MAX_LENGTH = 1000
 
 # Redact anything that looks like a credential/secret before it reaches logs or
-# New Relic events.
+# telemetry records.
 _SECRET_PATTERNS = [
     # api keys / long hex hashes
     re.compile(r"\b[0-9a-fA-F]{32,64}\b"),
@@ -49,30 +49,24 @@ def sanitize_error(error, limit=ERROR_SUMMARY_MAX_LENGTH):
 
 
 def record_agent_event(run, event_type, **fields):
-    """Emit a New Relic custom event describing a run lifecycle transition.
+    """Emit a telemetry record describing a run lifecycle transition.
 
-    Never includes raw credentials or untrusted external/user data. The call is
+    Only the run's own identifiers and allowlisted numeric counts are sent.
+    Free text, including ``error_summary``, stays in the database. The call is
     best-effort: observability must never break the run itself.
     """
-    # Preserve the legacy AgentRun event shape while applying its security
+    # Preserve the legacy AgentRun record shape while applying its security
     # allowlist. The monitoring event below is a separate, low-cardinality
     # contract and must not weaken this older consumer-facing payload.
     safe_fields = {}
-    for key, value in fields.items():
-        if key not in {"counts", "error_summary"}:
-            continue
-        if key == "error_summary":
-            safe_fields[key] = sanitize_error(value)
-        elif key == "counts":
-            if isinstance(value, dict):
-                safe_fields[key] = {
-                    str(count_key): count_value
-                    for count_key, count_value in value.items()
-                    if count_key in monitoring._SAFE_KEYS
-                    and isinstance(count_value, (bool, int))
-                }
-        elif isinstance(value, (str, int, float, bool)) or value is None:
-            safe_fields[key] = value
+    counts = fields.get("counts")
+    if isinstance(counts, dict):
+        safe_fields["counts"] = {
+            str(count_key): count_value
+            for count_key, count_value in counts.items()
+            if count_key in monitoring._SAFE_KEYS
+            and isinstance(count_value, (bool, int))
+        }
     attributes = {
         "eventType": event_type,
         "run_type": run.run_type,
@@ -86,9 +80,9 @@ def record_agent_event(run, event_type, **fields):
             (run.finished_at - run.started_at).total_seconds() * 1000
         )
     try:
-        newrelic.agent.record_custom_event("AgentRun", attributes)
-    except Exception:  # pragma: no cover - defensive
-        logger.exception("failed to record New Relic AgentRun event")
+        telemetry.emit("crank_app", {"record_type": "agent_run", **attributes})
+    except Exception:
+        logger.exception("failed to record AgentRun telemetry")
 
     operation_status = {
         "run_started": "running",
@@ -99,7 +93,7 @@ def record_agent_event(run, event_type, **fields):
     operation = {
         key: value
         for key, value in attributes.items()
-        if key not in {"eventType", "status", "error_summary", "counts"}
+        if key not in {"eventType", "status", "counts"}
     }
     if isinstance(attributes.get("counts"), dict):
         operation.update(attributes["counts"])
@@ -287,5 +281,5 @@ def finalize_failure(run, error, counts=None):
         run.correlation_id,
         summary,
     )
-    record_agent_event(run, "run_failed", error_summary=summary)
+    record_agent_event(run, "run_failed")
     return run

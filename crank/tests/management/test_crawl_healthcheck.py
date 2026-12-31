@@ -71,16 +71,16 @@ class CrawlHealthcheckCommandTests(TestCase):
         self.assertEqual(payload["enabled_sources"], 0)
         self.assertFalse(payload["healthy"])
 
-    @patch("crank.services.monitoring.newrelic.agent.record_custom_event")
+    @patch("crank.telemetry.emit")
     def test_emitted_event_excludes_operator_only_violations(self, record):
         # The command passes the full result dict; the monitoring allowlist
-        # must strip the operator-only violations list before New Relic.
+        # must strip the operator-only violations list before telemetry.
         out = StringIO()
         with self.assertRaises(SystemExit):
             call_command("crawl_healthcheck", stdout=out)
         self.assertEqual(record.call_count, 2)
         event_type, payload = record.call_args_list[0].args
-        self.assertEqual(event_type, "CrankOperation")
+        self.assertEqual(event_type, "crank_operation")
         self.assertNotIn("violations", payload)
         self.assertFalse(payload["healthy"])
         self.assertEqual(payload["enabled_sources"], 0)

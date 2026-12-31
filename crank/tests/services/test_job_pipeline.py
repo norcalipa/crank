@@ -206,7 +206,7 @@ class JobPipelineServiceTests(TestCase):
             "crank.services.job_pipeline._run_user", side_effect=outcomes
         ), patch(
             "crank.services.job_pipeline.agent_runs.record_agent_event"
-        ), patch("newrelic.agent.record_custom_event") as vendor:
+        ), patch("crank.telemetry.emit") as vendor:
             run_job_pipeline(self.run)
         stages = self._vendor_events(vendor, "source_stage")
         failed = [e for e in stages if e["status"] == "failed"]
@@ -229,7 +229,7 @@ class JobPipelineServiceTests(TestCase):
             return_value=_outcome(match_recompute.RecomputeStatus.PUBLISHED, persisted=1),
         ), patch(
             "crank.services.job_pipeline.agent_runs.record_agent_event"
-        ), patch("newrelic.agent.record_custom_event") as vendor:
+        ), patch("crank.telemetry.emit") as vendor:
             run_job_pipeline(self.run)
         (batch,) = self._vendor_events(vendor, "matching_batch")
         self.assertNotIn("failure_stage", batch)

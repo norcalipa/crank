@@ -135,7 +135,7 @@ class AgentRunService(TestCase):
         self.assertEqual(run.status, AgentRun.Status.RUNNING)
         self.assertNotEqual(run.pk, stale.pk)
 
-    @patch("crank.services.agent_runs.newrelic.agent.record_custom_event")
+    @patch("crank.telemetry.emit")
     def test_adopted_pending_run_emits_run_started_event(self, mock_record):
         pending = AgentRun.objects.create(
             run_type=AgentRun.RunType.NOOP, status=AgentRun.Status.PENDING
@@ -162,7 +162,7 @@ class AgentRunService(TestCase):
         self.assertIsNotNone(run.finished_at)
 
     @patch("crank.services.agent_runs.monitoring.record_event")
-    @patch("crank.services.agent_runs.newrelic.agent.record_custom_event")
+    @patch("crank.telemetry.emit")
     def test_record_skipped_emits_monitoring_event(self, _nr, mock_event):
         """NIT-3: record_skipped emits a low-cardinality overlap-skipped event."""
         agent_runs.record_skipped(AgentRun.RunType.NOOP, reason="overlap")
@@ -186,24 +186,37 @@ class AgentRunService(TestCase):
         self.assertEqual(run.status, AgentRun.Status.FAILED)
         self.assertEqual(run.error_summary, "boom: <redacted>")
 
-    @patch("crank.services.agent_runs.newrelic.agent.record_custom_event")
-    def test_claim_run_emits_new_relic_event(self, mock_record):
+    @patch("crank.telemetry.emit")
+    def test_failed_run_record_keeps_the_error_text_local(self, mock_record):
+        run = agent_runs.claim_run(AgentRun.RunType.NOOP)
+        agent_runs.finalize_failure(run, ValueError("boom: private words"), counts={"items_seen": 1})
+        (record,) = [
+            c.args[1] for c in mock_record.call_args_list
+            if c.args[1].get("eventType") == "run_failed"
+        ]
+        self.assertEqual(
+            set(record),
+            {"record_type", "eventType", "run_type", "status",
+             "correlation_id", "run_id", "duration_ms"},
+        )
+        self.assertNotIn("private words", str(mock_record.call_args_list))
+
+    @patch("crank.telemetry.emit")
+    def test_claim_run_emits_agent_run_record(self, mock_record):
         run = agent_runs.claim_run(AgentRun.RunType.NOOP)
         mock_record.assert_called_once()
+        self.assertEqual(mock_record.call_args.args[0], "crank_app")
         payload = mock_record.call_args.args[1]
+        self.assertEqual(payload["record_type"], "agent_run")
         self.assertEqual(payload["eventType"], "run_started")
         self.assertEqual(payload["run_type"], "noop")
         self.assertEqual(payload["status"], "running")
         self.assertEqual(payload["run_id"], run.pk)
 
-    @patch("crank.services.agent_runs.newrelic.agent.record_custom_event")
-    def test_new_relic_failure_does_not_break_the_run(self, _mock_record):
-        class ExplodingEvent:
-            @staticmethod
-            def record_custom_event(*args, **kwargs):
-                raise RuntimeError("new relic down")
-
-        with patch("crank.services.agent_runs.newrelic.agent", ExplodingEvent):
+    @patch("crank.telemetry.emit")
+    def test_telemetry_failure_does_not_break_the_run(self, mock_record):
+        mock_record.side_effect = RuntimeError("telemetry down")
+        with self.assertLogs("agent_runs", level="ERROR"):
             run = agent_runs.claim_run(AgentRun.RunType.NOOP)
         self.assertEqual(run.status, AgentRun.Status.RUNNING)
 
