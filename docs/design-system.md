@@ -41,6 +41,41 @@ organizations), never in a fixture shell.
 Folding rule: a fact that is identical on every row never gets a column. Fold
 it into the meta line or into a chip.
 
+## Company view budgets (issue #619a)
+
+Measured in the same seeded app, on "Tern Analytics", signed out unless stated
+(`e2e/django/company-view.spec.ts`).
+
+| Surface | Budget |
+| --- | --- |
+| View top, 375px and 320px | **72–80px**, clear of the phone top bar (at 1440 and 1280: at most 56px) |
+| Company name (the view's heading) | 28px/700 at 1440, 1280 and 375; 24px/700 at 320; wraps, never cut |
+| Initial tile | 56px from 46rem of view width, 48px below |
+| Bottom of rank and score, 1440x900 and 1280x800 | at most **300px** |
+| Bottom of rank, score and bar, 375x812 | at most **500px** |
+| Bottom of rank, score and bar, 320x640 | at most **600px** |
+| Bordered boxes around the score on phones | **1** (the view itself has no card at 767px and below) |
+| Controls named "Sign in…" inside the view, signed out | exactly **1** |
+
+## Company view components (issue #619a)
+
+`static/js/company/CompanyView.tsx` and `CompanyDetails.tsx`. DOM order is
+header, details and chips, score card, main column, evidence; from 46rem of
+*view* width the score card takes a 20rem column on the right.
+
+| Piece | Class | Notes |
+| --- | --- | --- |
+| Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, Back to results, Assistant slot. On phones Back is first by CSS `order` and only as wide as its text; the heading stays first in the DOM because it takes focus |
+| Back to results | `.company-view-back` | The same style as the Assistant entry |
+| Details row | `.company-view-details` | Funding round, office policy, type, website: a decorative icon, a hidden label, the value and its evidence badge. An item without a value is not rendered. Stacks at 28rem of view width |
+| Chips | `.company-view-chips` > `.crank-chips--wrap` | `EvidenceChips wrap`: all chips, wrapping, never "+N"; then "Checked <date>". No vesting chip (vesting has its own cell) |
+| Score card | `.popup-details-scores` | "Company score", "Rank N", `4.85 / 5`, the rankings bar, the preset, "Rated on N of M dimensions", per-dimension averages. Unranked: "Not ranked in this list", no figure and no bar |
+| Fact cells | `.company-view-cells` | A `dl`: 12px/600 label above the value |
+| Signed out | `company-sign-in-cta` | One button, "Sign in to see your fit and open jobs". Fit, open jobs, their jump buttons and "suggest a value" are not rendered, and neither private endpoint is requested |
+| Loading | `CompanyDetailsSkeleton`, `.company-view-bone` | Shaped like details, chips and score card, so the card does not move; badges hold their width (`.company-view-badge-placeholder`) while evidence loads |
+
+No fact is printed twice above "Data Freshness & Sources".
+
 ## Shared row and chip components
 
 Rankings rows are `ol.organization-list > li > article.organization-row`
@@ -53,7 +88,7 @@ correctly.
 | --- | --- | --- |
 | Row | `.organization-row` | `role="button"`, `tabindex="0"`, `aria-label="View company: <name>"`, `aria-describedby` points at a visually hidden summary that begins "Rank N." |
 | Rank | `.organization-rank` | Decorative; the rank is spoken through the summary and the ordered list |
-| Logo tile | `.organization-tile` | The company's first letter (no logo is stored) |
+| Logo tile | `.organization-tile` | The company's first letter (no logo is stored): `#142235` fill, `#24364b` border, `#93c5fd` letter; the company view reuses it |
 | Name | `.organization-name` | One line on wide rows (a fixed row height), clamped to 2 lines on a phone card; full name in `title` |
 | Meta line | `.organization-meta` | Funding round, office policy; "Rated on N of M" only when that row differs from the coverage most rows share, which is said once on the count line ("· most rated on N of M") |
 | Evidence cell | `.organization-evidence` | Chips, then `.organization-checked` ("Checked Nov 20, 2026"; a never-checked company has no caption, its chip says "? Never checked") |
@@ -81,8 +116,8 @@ then 7.36:1 and up for the other chips, captions and the rank; all above 4.5:1.
 
 Headings: every page H1 is 1.75rem/700 (Rankings, Help, Privacy, company, Job Search);
 `.readable-page-container` h2 is 1.375rem/600 and h3 1.125rem/600, so the H1 is always the
-largest. On a company page the H1 is visually hidden and the Assistant pill sits in
-`.company-view-header` (no empty strip); Job Search uses `.page-title-row` (h1 + slot).
+largest. On a company page the H1 is visually hidden, the company name takes its place
+(28px/700) and the Assistant pill sits in `.company-view-header` (no empty strip); Job Search uses `.page-title-row` (h1 + slot).
 The panel title reads "Assistant"; the phone sheet hides its x while "Back to results" shows.
 
 The Assistant entry never floats over content: wide screens put it in the page's

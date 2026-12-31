@@ -32,7 +32,7 @@ test.describe('company view (issue #486b)', () => {
         await expect(view(page)).toBeVisible();
         await expect(page.locator('#organization-details-title')).toBeFocused();
         // A ranked row carries no address: the view shows the seeded one from its record.
-        await expect(view(page).locator('.row', {hasText: 'URL:'}).getByRole('link')).toHaveText('https://e2e.example.test/');
+        await expect(view(page).getByTestId('company-detail-url').getByRole('link')).toHaveText('e2e.example.test');
         await expect.poll(() => companyParam(page)).not.toBeNull();
         expect(await historyLength(page)).toBe(lengthBefore + 1);
         await expect(page.getByTestId('organization-results-region')).toBeHidden();
@@ -534,9 +534,11 @@ test.describe('company view (issue #486b)', () => {
         // The Assistant entry shares the header with Back to results, after it.
         await page.keyboard.press('Tab');
         await expect(page.getByTestId('assistant-launcher')).toBeFocused();
+        // The website sits in the header details, above the actions.
         await page.keyboard.press('Tab');
-        const next = await page.evaluate(() => (document.activeElement as HTMLElement).getAttribute('data-testid'));
-        expect(next).toBe('company-chat-cta');
+        await expect(view(page).getByTestId('company-detail-url').getByRole('link')).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(page.getByTestId('company-chat-cta')).toBeFocused();
     });
 
     for (const trigger of ['suggest-correction-link', 'suggest-correction-field-rto_policy']) {
@@ -1384,7 +1386,7 @@ test.describe('company view (issue #486b)', () => {
                 viewWidth: document.querySelector('[data-testid="company-view"]')!.getBoundingClientRect().width,
                 fontSize: parseFloat(getComputedStyle(document.querySelector('#organization-details-title')!).fontSize),
             }));
-            expect(m.fontSize).toBe(m.viewWidth <= 448 ? 20 : 28);
+            expect(m.fontSize).toBe(m.viewWidth <= 320 ? 24 : 28);
         });
     }
 });
@@ -1558,19 +1560,21 @@ test.describe('company view fit, jobs and scope (issue #486c)', () => {
         await expect(page.getByTestId('jobs-error')).toHaveCount(0);
     });
 
-    test('signed out: sign-in prompts in both sections and no request to either endpoint', async ({page}) => {
+    test('signed out: one sign-in button, no fit or jobs section, and no request to either endpoint', async ({page}) => {
         const asked: string[] = [];
         page.on('request', (request) => {
             if (/\/api\/organizations\/\d+\/(fit|jobs)\//.test(request.url())) asked.push(request.url());
         });
         await page.goto('/');
         await opener(page).click();
-        await expect(page.getByTestId('fit-sign-in')).toBeVisible();
-        await expect(page.getByTestId('jobs-sign-in')).toBeVisible();
-        await expect(page.getByTestId('fit-sign-in').getByRole('link')).toHaveAttribute('href', /\/accounts\/login\//);
-        await page.getByTestId('company-view-jobs').click();
-        await expect(page.getByRole('heading', {name: 'Open jobs'})).toBeFocused();
         await expect(view(page).getByTestId('provenance-section')).toBeVisible();
+        const signIn = view(page).getByRole('link', {name: /^Sign in/});
+        await expect(signIn).toHaveCount(1);
+        await expect(signIn).toHaveText('Sign in to see your fit and open jobs');
+        await expect(signIn).toHaveAttribute('href', /\/accounts\/login\//);
+        for (const testId of ['company-fit', 'company-jobs', 'company-see-fit', 'company-view-jobs']) {
+            await expect(page.getByTestId(testId)).toHaveCount(0);
+        }
         expect(asked).toEqual([]);
     });
 
@@ -2262,4 +2266,104 @@ test.describe('company view, review round 1 (issue #486c)', () => {
         await expect(legend).not.toContainText('cannot reach 100');
         await expect(legend).not.toContainText('Why the fit and the rows can disagree');
     });
+});
+
+// The top of the company view (issue #619a): header, score card, one sign-in
+// button and the phone layout, against the budgets in docs/design-system.md.
+test.describe('company view header and score card (issue #619a)', () => {
+    test.beforeEach(() => {
+        requireDjangoTier();
+    });
+
+    const LONG = /^View company: E2E Longname/;
+    // A company whose facts agree with the record, so no "Sourced value" note
+    // adds lines to the details row (the seeded Alpha and Beta have them).
+    const openPlain = (page: Page) => page.locator('article[aria-label="View company: E2E Gamma Works"]')
+        .locator('visible=true').first().click();
+    const sizes = [
+        {width: 1440, height: 900, top: [0, 56], name: '28px', tile: 56, scoreBy: 300},
+        {width: 1280, height: 800, top: [0, 56], name: '28px', tile: 56, scoreBy: 300},
+        {width: 375, height: 812, top: [72, 80], name: '28px', tile: 48, scoreBy: 500},
+        {width: 320, height: 640, top: [72, 80], name: '24px', tile: 48, scoreBy: 600},
+    ];
+
+    const measure = (page: Page) => view(page).evaluate((el) => {
+        const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+        const heading = el.querySelector('h2') as HTMLElement;
+        const boxes: Element[] = [];
+        for (let node: Element | null = el.querySelector('.company-score-figure'); node && node !== el.parentElement; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            if (parseFloat(style.borderLeftWidth) > 0 && parseFloat(style.borderRightWidth) > 0) boxes.push(node);
+        }
+        return {
+            top: el.getBoundingClientRect().top + window.scrollY,
+            name: {size: getComputedStyle(heading).fontSize, weight: getComputedStyle(heading).fontWeight,
+                cut: heading.scrollWidth > heading.clientWidth + 1},
+            tile: rect('.company-view-tile').width,
+            bottom: Math.max(rect('[data-testid="company-rank"]').bottom, rect('.company-score-figure').bottom,
+                rect('.organization-score-bar').bottom) + window.scrollY,
+            boxes: boxes.length,
+            shortControls: [...el.querySelectorAll('button, a.btn, a.btn-link, summary, .company-view-back')]
+                .map((node) => node.getBoundingClientRect())
+                .filter((box) => box.height > 0 && box.height < 44).length,
+        };
+    });
+
+    for (const signedIn of [false, true]) {
+        for (const size of sizes) {
+            test(`the header and score fit their budgets at ${size.width}x${size.height}, signed ${signedIn ? 'in' : 'out'}`, async ({page}) => {
+                await page.setViewportSize({width: size.width, height: size.height});
+                if (signedIn) await login(page);
+                await page.goto('/');
+                await openPlain(page);
+                await expect(view(page).getByTestId('provenance-section')).toBeVisible();
+
+                const m = await measure(page);
+                expect(m.top).toBeGreaterThanOrEqual(size.top[0]);
+                expect(m.top).toBeLessThanOrEqual(size.top[1]);
+                expect(m.name).toEqual({size: size.name, weight: '700', cut: false});
+                expect(m.tile).toBe(size.tile);
+                expect(m.bottom).toBeLessThanOrEqual(size.scoreBy);
+                if (size.width < 768) expect(m.boxes).toBe(1);
+                expect(m.shortControls).toBe(0);
+                await expect(view(page).getByRole('link', {name: /^Sign in/})).toHaveCount(signedIn ? 0 : 1);
+                if (size.width === 1440) {
+                    const heading = view(page).getByRole('heading', {name: 'Data Freshness & Sources'});
+                    if (!signedIn) expect((await heading.boundingBox())!.y).toBeLessThanOrEqual(520);
+                }
+                await expectNoHorizontalOverflow(page);
+            });
+        }
+    }
+
+    for (const size of sizes) {
+        test(`a 100-character name wraps without being cut or overflowing at ${size.width}px`, async ({page}) => {
+            await page.setViewportSize({width: size.width, height: size.height});
+            await page.goto('/');
+            await page.getByRole('button', {name: LONG}).locator('visible=true').first().click();
+            await expect(view(page).getByTestId('provenance-section')).toBeVisible();
+            expect((await measure(page)).name).toEqual({size: size.name, weight: '700', cut: false});
+            await expectNoHorizontalOverflow(page);
+        });
+    }
+
+    for (const width of [1440, 375]) {
+        test(`the score card moves at most 4px between loading and loaded at ${width}px`, async ({page}) => {
+            await page.setViewportSize({width, height: width === 375 ? 812 : 900});
+            let release = () => {};
+            const gate = new Promise<void>((resolve) => { release = resolve; });
+            await page.route(/\/api\/organizations\/\d+\//, async (route) => {
+                await gate;
+                await route.continue();
+            });
+            await page.goto('/');
+            await openPlain(page);
+            await expect(view(page).getByTestId('company-view-loading')).toBeVisible();
+            const top = async () => (await view(page).locator('.popup-details-scores').boundingBox())!.y;
+            const loading = await top();
+            release();
+            await expect(view(page).getByTestId('provenance-section')).toBeVisible();
+            expect(Math.abs((await top()) - loading)).toBeLessThanOrEqual(4);
+        });
+    }
 });

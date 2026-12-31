@@ -310,11 +310,17 @@ describe('company view (issue #486)', () => {
     it('wraps a long name instead of overflowing, and stacks the grid before a column gets narrow', () => {
         expect(rule('.company-view-header h2')).toMatch(/overflow-wrap:\s*anywhere/);
         expect(rule('.company-view-header h2')).toMatch(/min-width:\s*0/);
-        expect(rule('.company-view .popup-details-grid')).toMatch(/minmax\(min\(100%, 22rem\), 1fr\)/);
+        expect(rule('.company-view .popup-details-grid')).toMatch(/grid-template-areas:\s*"meta" "score" "main"/);
+        expect(section).toMatch(/@container company-view \(min-width: 46rem\)[\s\S]*grid-template-columns:\s*minmax\(0, 1fr\) 20rem;\s*grid-template-areas:\s*"meta meta" "main score"/);
     });
 
-    it('puts Back to results on its own line on phones and keeps the heading outline off', () => {
-        expect(section).toMatch(/@media \(max-width: 767\.98px\)\s*\{[\s\S]*\.company-view-back\s*\{[^}]*width:\s*100%/);
+    it('puts Back to results first and text-wide on phones and keeps the heading outline off', () => {
+        const phone = section.slice(section.indexOf('@media (max-width: 767.98px) {\n    .company-view {'));
+        expect(phone).toMatch(/\.company-view \{\s*border:\s*0;\s*border-radius:\s*0;\s*background:\s*transparent;/);
+        expect(phone).toMatch(/\.company-view-header\s*\{[^}]*flex-direction:\s*column;[^}]*padding:\s*0;/);
+        expect(phone).toMatch(/\.company-view-back\s*\{\s*order:\s*-1;\s*\}/);
+        expect(phone).not.toMatch(/\.company-view-back\s*\{[^}]*width:\s*100%/);
+        expect(section).toMatch(/\[data-bs-theme\] \.homepage-container:has\(\.company-view\) \{\s*padding-top:\s*1rem;/);
         expect(rule('.company-view-header h2:focus')).toMatch(/outline:\s*none/);
         expect(rule('.organization-results-region:focus')).toMatch(/outline:\s*none/);
     });
@@ -341,7 +347,7 @@ describe('company view visual review round 1 (issue #486)', () => {
         expect(block(".company-view .row > [class*='col-']", query)).toMatch(/width:\s*100%/);
         expect(block('.company-view .row > .offset-5', query)).toMatch(/margin-left:\s*0/);
         expect(block('.company-view .row > .text-end', query)).toMatch(/text-align:\s*left !important/);
-        expect(query).toMatch(/\.popup-details-score-row,[\s\S]*your-pending-correction-[\s\S]*flex-direction:\s*column/);
+        expect(query).toMatch(/your-pending-correction-[\s\S]*flex-direction:\s*column/);
     });
 
     it('hides the rankings introduction and the whole title strip while a company is open, keeping the h1 for assistive technology', () => {
@@ -366,13 +372,11 @@ describe('company view visual review round 1 (issue #486)', () => {
         expect(block('.company-view--compact')).toMatch(/max-width:\s*40rem/);
     });
 
-    it('gives the empty score line the quiet emphasis and centres the action labels', () => {
-        const none = block(".popup-details-scores .table td[data-testid='no-scores']");
-        expect(none).toMatch(/font-weight:\s*400/);
-        expect(none).toMatch(/text-align:\s*left !important/);
+    it('centres the action labels and balances one that wraps', () => {
         const actions = block('.company-view .popup-company-actions .btn');
         expect(actions).toMatch(/justify-content:\s*center/);
         expect(actions).toMatch(/text-align:\s*center/);
+        expect(actions).toMatch(/text-wrap:\s*balance/);
     });
 
     it('keeps the sheet\'s Back label on one line with an ellipsis', () => {
@@ -407,9 +411,11 @@ describe('company view visual review round 2 (issue #486)', () => {
         expect(block("[data-testid^='your-pending-correction-']", query.slice(query.indexOf('Bootstrap')))).toMatch(/align-items:\s*flex-start !important/);
     });
 
-    it('sizes the heading of a narrow view like a phone heading', () => {
-        const query = section.slice(section.indexOf('@container company-view (max-width: 28rem) {\n    .company-view .company-view-header h2'));
-        expect(block('.company-view .company-view-header h2', query)).toMatch(/font-size:\s*1\.25rem/);
+    it('sizes the name a step smaller only in the narrowest view', () => {
+        expect(block('.company-view-header h2')).toMatch(/font-size:\s*1\.75rem;\s*font-weight:\s*700;/);
+        const query = section.slice(section.indexOf('@container company-view (max-width: 20rem)'));
+        expect(query).toMatch(/^@container company-view \(max-width: 20rem\)/);
+        expect(block('.company-view .company-view-header h2', query)).toMatch(/font-size:\s*1\.5rem/);
     });
 });
 
@@ -1052,8 +1058,9 @@ describe('rankings round 3: chips never cut, headings, touch targets (issue #617
     });
 
     it('puts the company view\'s Assistant entry in its header and hides the title strip', () => {
-        expect(popupCss).toMatch(/\.company-view-header \{[^}]*align-items: center;\s*gap: \.5rem;/);
-        expect(popupCss).toMatch(/\.company-view-header h2 \{[^}]*margin-inline-end: auto;/);
+        expect(popupCss).toMatch(/\.company-view-header \{[^}]*align-items: flex-start;\s*gap: \.5rem;/);
+        // The name's block grows, so Back and the Assistant entry sit at the end.
+        expect(popupCss).toMatch(/\.company-view-identity \{[^}]*flex: 1 1 14rem;/);
         expect(popupCss).toMatch(/\.homepage-container:has\(\.company-view\) > \.rankings-title-row \{\s*position: absolute;/);
     });
 
@@ -1130,5 +1137,31 @@ describe('rankings round 2 palette, header and mobile first screen (issue #617)'
     it('drops the stray line above the menu divider and mutes Logout', () => {
         expect(block('[data-nav-drawer] .app-nav-brand', popupCss)).toMatch(/border-bottom:\s*0/);
         expect(block('.app-nav-link--logout', popupCss)).toMatch(/color:\s*var\(--bs-secondary-color\)/);
+    });
+});
+
+describe('company view header and score card (issue #619a)', () => {
+    const popupCss = fs.readFileSync(path.join(__dirname, 'popup.css'), 'utf8');
+    const rule = (selector: string) => {
+        const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return popupCss.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`))?.[1];
+    };
+
+    it('draws the company tile, on rankings rows and the company view, in the one tile palette', () => {
+        expect(rule('.organization-tile')).toMatch(/border: 1px solid #24364b;[\s\S]*background: #142235;\s*color: #93c5fd;/);
+    });
+
+    it('lets the company view\'s chips wrap, outside the rows\' folding container', () => {
+        expect(rule('.crank-chips--wrap')).toMatch(/container: none;\s*flex-wrap: wrap;/);
+    });
+
+    it('gives Back to results the Assistant entry\'s style', () => {
+        const pill = popupCss.match(/\n\.assistant-launcher,\n\.assistant-restore \{([^}]*)\}/)?.[1] ?? '';
+        const back = rule('.company-view-back') ?? '';
+        for (const declaration of ['min-height: 44px', 'padding: .5rem 1rem', 'border: 1px solid var(--bs-border-color)',
+            'border-radius: .75rem', 'background: var(--bs-secondary-bg)', 'font-size: .9375rem', 'font-weight: 500']) {
+            expect(pill).toContain(declaration);
+            expect(back).toContain(declaration);
+        }
     });
 });

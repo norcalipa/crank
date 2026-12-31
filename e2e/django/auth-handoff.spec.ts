@@ -36,7 +36,7 @@ test.describe('company handoff through sign-in (issue #465 AC-7)', () => {
         // The initiating control the details previously lacked entirely.
         const signInCta = page.getByTestId('company-sign-in-cta');
         await expect(signInCta).toBeVisible();
-        await expect(signInCta).toContainText('E2E Alpha Corp');
+        await expect(signInCta).toContainText('Sign in to see your fit and open jobs');
         await signInCta.click();
 
         await expect(page).toHaveURL(/\/accounts\/login\/\?next=/);

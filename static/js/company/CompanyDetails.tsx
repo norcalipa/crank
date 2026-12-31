@@ -1,8 +1,11 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
-import {EvidenceStatusKey, FUNDING_ROUND_LABELS, RTO_POLICY_LABELS, fieldKeyLabel} from '../labels';
+import {
+    EvidenceStatusKey, EvidenceSummaryData, FUNDING_ROUND_LABELS, RTO_POLICY_LABELS, fieldKeyLabel, formatEvidenceDate,
+} from '../labels';
 import EvidenceBadge from '../evidence/EvidenceBadge';
+import EvidenceChips from '../evidence/EvidenceChips';
 import EvidenceDetails, {EvidenceSkeleton} from '../evidence/EvidenceDetails';
 import {openAssistant, setPrioritiesEditorOpen} from '../workspace/store';
 import {safeHttpUrl} from '../safeUrl';
@@ -30,6 +33,8 @@ export interface CompanyDetailsOrganization {
     gives_ratings?: boolean;
     public?: boolean;
     avg_scores?: ScoreDetail[];
+    // The list row's evidence counts, shown until the company's own summary arrives.
+    evidence?: EvidenceSummaryData | null;
 }
 
 export type CorrectionSource = 'company_details' | 'company_evidence';
@@ -50,6 +55,8 @@ export interface CompanyDetailsProps {
     // One of the correction triggers was activated; `fieldKey` is set by the
     // per-field ones. The container opens the correction form.
     onSuggestCorrection: (source: CorrectionSource, fieldKey?: string) => void;
+    // The ranking preset the list row's rank and score belong to.
+    presetName?: string;
 }
 
 
@@ -83,6 +90,9 @@ export function companyChatUrl(companyId: number): string {
     return `/chat/?company=${companyId}`;
 }
 
+const SCORE_SCALE = 5;
+export const scoreBarPercent = (score: number): number => Math.min(100, Math.max(0, (score / SCORE_SCALE) * 100));
+
 const formatRelativeTime = (isoString: string | null): string => {
     if (!isoString) return 'Unknown';
     const date = new Date(isoString);
@@ -110,9 +120,36 @@ const formatDate = (isoString: string | null): string => {
     });
 };
 
+/** Same shapes and heights as the loaded details, chips and score card, so nothing moves when they arrive. */
+export const CompanyDetailsSkeleton: React.FC = () => (
+    <div className="popup-details-grid company-view-skeleton" aria-hidden="true">
+        <div className="company-view-meta">
+            <ul className="company-view-details">
+                {[0, 1, 2, 3].map(index => (
+                    <li className="company-view-detail" key={index}>
+                        <span className="company-view-bone company-view-bone--detail"></span>
+                    </li>
+                ))}
+            </ul>
+            <div className="company-view-chips">
+                <span className="company-view-bone company-view-bone--chips"></span>
+            </div>
+        </div>
+        <div className="popup-details-scores">
+            <span className="company-view-bone company-view-bone--label"></span>
+            <span className="company-view-bone company-view-bone--score"></span>
+            <span className="company-view-bone company-view-bone--bar"></span>
+            <span className="company-view-bone company-view-bone--label"></span>
+        </div>
+        <div className="popup-details-profile">
+            <span className="company-view-bone company-view-bone--button"></span>
+        </div>
+    </div>
+);
+
 /**
- * The content of the company details: the assistant handoff, the profile and
- * score card, and "Data Freshness & Sources". It is not a dialog — no portal,
+ * The content of the company details: the details row and evidence chips, the
+ * score card, the actions and profile facts, and "Data Freshness & Sources". It is not a dialog — no portal,
  * no overlay, no background lock, no focus trap — so the surface that shows it
  * decides how it is presented (issue #486).
  */
@@ -122,6 +159,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     signInUrlTemplate = '',
     onAsk,
     onSuggestCorrection,
+    presetName,
 }) => {
     const {
         scores, scoresLoading: loading, provenance, provenanceLoading, retryProvenance, retryFailures,
@@ -202,22 +240,19 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                 onClick={() => onSuggestCorrection('company_details')}>
             Suggest a value
         </button>
-    ) : (
-        companySignInUrl(signInUrlTemplate, organization.id) && (
-            <a href={companySignInUrl(signInUrlTemplate, organization.id) as string}
-               className="btn btn-sm btn-primary evidence-empty-action" data-testid="evidence-empty-action">
-                Sign in to suggest a value
-            </a>
-        )
-    );
+    ) : undefined;
 
-    // The grid shows profile columns; evidence rows are a separate record (#477),
+    // The details show profile columns; evidence rows are a separate record (#477),
     // so a field's evidence status describes the shown value only when the
     // accepted evidence value is that value. Otherwise the grid says so.
     const clip = (text: string, max = 60) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
     const profileFieldBadges = (
         key: 'funding_round' | 'rto_policy' | 'accelerated_vesting', label: string, shownValue: string | undefined,
     ) => {
+        // Holds the badge's width so the details do not rewrap when it arrives.
+        if (provenanceLoading) {
+            return <>{' '}<span className="company-view-badge-placeholder" aria-hidden="true"></span></>;
+        }
         if (!provenance) return null;
         const row = provenance.fields?.find(item => item.field_key === key);
         // The server decides agreement (strict whole-value readings), but it
@@ -255,6 +290,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     };
 
     const displayScores = organization.avg_scores || scores;
+    const chipsEvidence = provenance?.summary ?? organization.evidence;
 
     const ranked = organization.ranking !== undefined && organization.avg_score !== undefined;
     const ratingCoverage = organization.rating_dimensions_total !== undefined
@@ -275,98 +311,76 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         onAsk();
     };
 
+    const detail = (key: string, label: string, icon: string, value: React.ReactNode, badges?: React.ReactNode) => (
+        <li className="company-view-detail" data-testid={`company-detail-${key}`}>
+            <i className={`fa-solid ${icon}`} aria-hidden="true"></i>
+            <span className="visually-hidden">{label}: </span>
+            <span className="company-view-detail-value">{value}</span>
+            {badges}
+        </li>
+    );
+    const fundingRound = fundingRoundMap[organization.funding_round];
+    const rtoPolicy = rtoPolicyMap[organization.rto_policy];
+    const type = organization.type ? typeMap[organization.type] : undefined;
+
+    const scoreRows = displayScores.length > 0
+        ? displayScores.map(score => ({name: score.type__name, value: score.avg_score}))
+        // A ranked company's one number is already the large figure above.
+        : (!ranked && organization.avg_score !== undefined ? [{name: 'Overall Score', value: organization.avg_score}] : []);
+
     return (
         <div className="card-body">
-            {/* The company handoff's initiating control (issue #465
-                AC-7). Signed out, it carries the visitor through
-                sign-in and back to this same dialog via the
-                server-validated `next`; signed in, it starts the
-                assistant conversation scoped to this company. Without
-                it the handoff had only a receiving half —
-                OrganizationList.openCompanyFromUrl() was unreachable
-                through the UI. */}
-            <div className="mb-3 popup-company-actions" data-testid="company-handoff-actions">
-                {isAuthenticated ? (
-                    <a href={companyChatUrl(organization.id)}
-                       onClick={handleAskClick}
-                       className="btn btn-primary"
-                       data-testid="company-chat-cta">
-                        Ask the assistant about {actionTarget(organization.name)}
-                    </a>
-                ) : (
-                    companySignInUrl(signInUrlTemplate, organization.id) && (
-                        <a href={companySignInUrl(signInUrlTemplate, organization.id) as string}
-                           className="btn btn-primary"
-                           data-testid="company-sign-in-cta">
-                            Sign in to ask about {actionTarget(organization.name)}
-                        </a>
-                    )
-                )}
-                <div className="popup-company-jumps">
-                    <button type="button" className="btn btn-outline-light" data-testid="company-see-fit"
-                            onClick={viewFit}>
-                        See your fit
-                    </button>
-                    <button type="button" className="btn btn-outline-light" data-testid="company-view-jobs"
-                            onClick={viewJobs}>
-                        View jobs
-                    </button>
-                </div>
-            </div>
             <div className="popup-details-grid" data-testid="popup-details-grid">
-                <div className="popup-details-profile">
-                    <div className="row mb-3">
-                        <div className="col-5 text-end fw-bold">URL:</div>
-                        <div className="col-7">
-                            {website ? <a href={website} target="_blank" rel="noopener noreferrer">{organization.url}</a> : organization.url}
-                        </div>
+                <div className="company-view-meta" data-testid="company-view-meta">
+                    <ul className="company-view-details" aria-label="Company details">
+                        {fundingRound && detail('funding_round', 'Funding round', 'fa-chart-line', fundingRound,
+                            profileFieldBadges('funding_round', 'Funding Round', fundingRound))}
+                        {rtoPolicy && detail('rto_policy', 'Office policy', 'fa-building', rtoPolicy,
+                            profileFieldBadges('rto_policy', 'RTO Policy', rtoPolicy))}
+                        {type && detail('type', 'Type', 'fa-briefcase', type)}
+                        {organization.url && detail('url', 'Website', 'fa-link',
+                            website
+                                ? <a href={website} target="_blank" rel="noopener noreferrer">{organization.url.replace(/^https:\/\//i, '').replace(/\/$/, '')}</a>
+                                : organization.url)}
+                    </ul>
+                    <div className="company-view-chips" data-testid="company-view-chips">
+                        {chipsEvidence ? (
+                            <>
+                                <EvidenceChips wrap evidence={chipsEvidence}/>
+                                {chipsEvidence.last_verified_at && (
+                                    <span className="organization-checked">
+                                        Checked {formatEvidenceDate(chipsEvidence.last_verified_at, false, 'UTC')}
+                                    </span>
+                                )}
+                            </>
+                        ) : provenanceLoading && (
+                            <span className="company-view-bone company-view-bone--chips" aria-hidden="true"></span>
+                        )}
                     </div>
-                    <div className="row mb-3">
-                        <div className="col-5 text-end fw-bold">Type:</div>
-                        <div className="col-7">{organization.type && typeMap[organization.type]}</div>
-                    </div>
-                    <div className="row mb-3">
-                        <div className="col-5 text-end fw-bold">Funding Round:</div>
-                        <div className="col-7">{fundingRoundMap[organization.funding_round]}{profileFieldBadges('funding_round', 'Funding Round', fundingRoundMap[organization.funding_round])}</div>
-                    </div>
-                    <div className="row mb-3">
-                        <div className="col-5 text-end fw-bold">RTO Policy:</div>
-                        <div className="col-7">{rtoPolicyMap[organization.rto_policy]}{profileFieldBadges('rto_policy', 'RTO Policy', rtoPolicyMap[organization.rto_policy])}</div>
-                    </div>
-                    {organization.gives_ratings !== undefined && (
-                        <div className="row mb-3">
-                            <div className="col-5 text-end fw-bold">Gives Ratings:</div>
-                            <div className="col-7">{organization.gives_ratings ? 'Yes' : 'No'}</div>
-                        </div>
-                    )}
-                    {organization.accelerated_vesting !== undefined && (
-                        <div className="row mb-3">
-                            <div className="col-5 text-end fw-bold">Accelerated Vesting:</div>
-                            <div className="col-7">
-                                {organization.accelerated_vesting ? 'Yes' : 'No'}
-                                {profileFieldBadges('accelerated_vesting', 'Accelerated Vesting', organization.accelerated_vesting ? 'Yes' : 'No')}
-                            </div>
-                        </div>
-                    )}
                 </div>
                 <div className="popup-details-scores" data-testid="popup-details-score-card">
                     {ranked ? (
                         <>
-                            <div className="popup-details-score-row">
-                                <span className="fw-bold">Rank:</span>
-                                <span>{organization.ranking}</span>
+                            <div className="company-score-head">
+                                <span>Company score</span>
+                                <span data-testid="company-rank">Rank {organization.ranking}</span>
                             </div>
-                            <div className="popup-details-score-row">
-                                <span className="fw-bold">Rating coverage:</span>
-                                <span data-testid="rating-coverage">
-                                    {ratingCoverage
-                                        ? `${ratingCoverage.covered} of ${ratingCoverage.total} rating dimensions`
-                                        : `${(organization.profile_completeness ?? 0).toFixed(0)}% of rating dimensions`}
-                                </span>
+                            <div className="company-score-figure">
+                                <span className="organization-score-value">{(organization.avg_score as number).toFixed(2)}</span>
+                                <span className="organization-score-max"> / {SCORE_SCALE}</span>
                             </div>
+                            <span className="organization-score-bar" aria-hidden="true">
+                                <span style={{width: `${scoreBarPercent(organization.avg_score as number)}%`}}></span>
+                            </span>
+                            {presetName && <p className="company-score-note" data-testid="company-score-preset">{presetName} preset</p>}
+                            <p className="company-score-note" data-testid="rating-coverage">
+                                Rated on {ratingCoverage
+                                    ? `${ratingCoverage.covered} of ${ratingCoverage.total} dimensions`
+                                    : `${(organization.profile_completeness ?? 0).toFixed(0)}% of dimensions`}
+                            </p>
                         </>
                     ) : (
-                        <p className="popup-details-not-ranked mb-2" data-testid="not-ranked">
+                        <p className="popup-details-not-ranked mb-0" data-testid="not-ranked">
                             Not ranked in this list
                         </p>
                     )}
@@ -381,43 +395,86 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                                 ))}
                             </tbody>
                         </table>
-                    ) : (
+                    ) : scoreRows.length > 0 ? (
                         <table className="table table-dark">
                             <tbody>
-                                {displayScores && displayScores.length > 0 ? (
-                                    displayScores.map((score, index) => (
-                                        <tr key={index}>
-                                            <td className="w-75">{score.type__name}</td>
-                                            <td className="text-end w-25">{score.avg_score.toFixed(2)}</td>
-                                        </tr>
-                                    ))
-                                ) : organization.avg_score !== undefined ? (
-                                    <tr>
-                                        <td className="w-75">Overall Score</td>
-                                        <td className="text-end w-25">{organization.avg_score.toFixed(2)}</td>
+                                {scoreRows.map((score, index) => (
+                                    <tr key={index}>
+                                        <td className="w-75">{score.name}</td>
+                                        <td className="text-end w-25">{score.value.toFixed(2)}</td>
                                     </tr>
-                                ) : (
-                                    <tr>
-                                        <td className="w-75 text-muted" data-testid="no-scores">No scores recorded</td>
-                                    </tr>
-                                )}
+                                ))}
                             </tbody>
                         </table>
+                    ) : !ranked && (
+                        <p className="company-score-note text-muted" data-testid="no-scores">No scores recorded</p>
+                    )}
+                </div>
+                <div className="popup-details-profile">
+                    {/* The company handoff's initiating control (issue #465
+                        AC-7). Signed out it is the one sign-in control of the
+                        view, carrying the visitor back to this company via the
+                        server-validated `next`; signed in, it starts the
+                        assistant conversation scoped to this company. */}
+                    {isAuthenticated ? (
+                        <div className="popup-company-actions" data-testid="company-handoff-actions">
+                            <a href={companyChatUrl(organization.id)}
+                               onClick={handleAskClick}
+                               className="btn btn-primary"
+                               data-testid="company-chat-cta">
+                                Ask the assistant about {actionTarget(organization.name)}
+                            </a>
+                            <div className="popup-company-jumps">
+                                <button type="button" className="btn btn-outline-light" data-testid="company-see-fit"
+                                        onClick={viewFit}>
+                                    See your fit
+                                </button>
+                                <button type="button" className="btn btn-outline-light" data-testid="company-view-jobs"
+                                        onClick={viewJobs}>
+                                    View jobs
+                                </button>
+                            </div>
+                        </div>
+                    ) : signInUrl && (
+                        <div className="popup-company-actions" data-testid="company-handoff-actions">
+                            <a href={signInUrl} className="btn btn-primary" data-testid="company-sign-in-cta">
+                                Sign in to see your fit and open jobs
+                            </a>
+                        </div>
+                    )}
+                    <dl className="company-view-cells">
+                        {organization.accelerated_vesting !== undefined && (
+                            <div data-testid="company-cell-accelerated_vesting">
+                                <dt>Accelerated Vesting</dt>
+                                <dd>
+                                    {organization.accelerated_vesting ? 'Yes' : 'No'}
+                                    {profileFieldBadges('accelerated_vesting', 'Accelerated Vesting', organization.accelerated_vesting ? 'Yes' : 'No')}
+                                </dd>
+                            </div>
+                        )}
+                        {organization.gives_ratings !== undefined && (
+                            <div data-testid="company-cell-gives_ratings">
+                                <dt>Gives Ratings</dt>
+                                <dd>{organization.gives_ratings ? 'Yes' : 'No'}</dd>
+                            </div>
+                        )}
+                    </dl>
+                    {isAuthenticated && (
+                        <>
+                            <FitSection ref={fitHeadingRef} organizationId={organization.id} name={organization.name}
+                                        isAuthenticated={isAuthenticated} signInUrl={signInUrl} onEditPriorities={editPriorities}
+                                        onSettled={keepJumpHeadingInView}/>
+                            <JobsSection ref={jobsHeadingRef} organizationId={organization.id} name={organization.name}
+                                         isAuthenticated={isAuthenticated} signInUrl={signInUrl}/>
+                        </>
                     )}
                 </div>
             </div>
 
-            <FitSection ref={fitHeadingRef} organizationId={organization.id} name={organization.name}
-                        isAuthenticated={isAuthenticated} signInUrl={signInUrl} onEditPriorities={editPriorities}
-                        onSettled={keepJumpHeadingInView}/>
-            <JobsSection ref={jobsHeadingRef} organizationId={organization.id} name={organization.name}
-                         isAuthenticated={isAuthenticated} signInUrl={signInUrl}/>
-
             {/* Data Provenance & Freshness Section */}
-            <hr className="my-3" />
-            <div className="row">
+            <div className="row company-view-evidence">
                 <div className="col-12">
-                    <h3 ref={freshnessHeadingRef} tabIndex={-1} className="h5 mt-3 mb-2 company-jump-heading">Data Freshness & Sources</h3>
+                    <h3 ref={freshnessHeadingRef} tabIndex={-1} className="h5 mb-2 company-jump-heading">Data Freshness & Sources</h3>
                     {provenanceLoading ? (
                         <EvidenceSkeleton/>
                     ) : provenance ? (

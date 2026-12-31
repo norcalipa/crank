@@ -98,12 +98,12 @@ for (const [width, height] of [[1280, 800], [375, 800]] as const) {
             expect(byKey.funding_round.agrees_with_displayed).toBe(false);
 
             const grid = dialog.getByTestId('popup-details-grid');
-            const rto = grid.locator('.row').filter({hasText: 'RTO Policy'});
+            const rto = grid.getByTestId('company-detail-rto_policy');
             await expect(rto).toContainText('Remote');
             await expect(rto).toContainText('Stale');
             await expect(rto).toContainText('Conflicting observation');
             await expect(rto).not.toContainText('Profile data');
-            const funding = grid.locator('.row').filter({hasText: 'Funding Round'});
+            const funding = grid.getByTestId('company-detail-funding_round');
             await expect(funding).toContainText('Profile data');
             await expect(funding.getByTestId('profile-differs-funding_round')).toContainText('Sourced value: \u201cSeries B\u201d');
             await expect(funding).not.toContainText('Verified');
@@ -113,7 +113,9 @@ for (const [width, height] of [[1280, 800], [375, 800]] as const) {
         test('an organization with no evidence explains it', async ({page}) => {
             const dialog = await openDialog(page, 'E2E Gamma Works');
             await expect(dialog.getByTestId('evidence-empty')).toBeVisible();
-            await expect(dialog.getByTestId('evidence-empty-action')).toBeVisible();
+            // Signed out, the view's one sign-in button is the only prompt (issue #619a).
+            await expect(dialog.getByTestId('evidence-empty-action')).toHaveCount(0);
+            await expect(dialog.getByTestId('company-sign-in-cta')).toBeVisible();
         });
 
         test('a failed provenance request shows Retry and recovers', async ({page}) => {

@@ -1,9 +1,12 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
-import CompanyDetails, {CompanyDetailsOrganization, CorrectionSource} from './CompanyDetails';
+import CompanyDetails, {CompanyDetailsOrganization, CompanyDetailsSkeleton, CorrectionSource} from './CompanyDetails';
 
 export type CompanyViewStatus = 'loading' | 'ready' | 'not-found' | 'error';
+
+/** The letter on a company's tile: no logo is stored. */
+export const companyInitial = (name: string): string => (name.trim().charAt(0) || '?').toUpperCase();
 
 export interface CompanyViewProps {
     organizationId: number;
@@ -21,6 +24,8 @@ export interface CompanyViewProps {
     onRetry?: () => void;
     onAsk: () => void;
     onSuggestCorrection: (source: CorrectionSource, fieldKey?: string) => void;
+    // See CompanyDetails.
+    presetName?: string;
 }
 
 /**
@@ -42,6 +47,7 @@ const CompanyView: React.FC<CompanyViewProps> = ({
     onRetry,
     onAsk,
     onSuggestCorrection,
+    presetName,
 }) => {
     const headingRef = React.useRef<HTMLHeadingElement>(null);
 
@@ -60,13 +66,19 @@ const CompanyView: React.FC<CompanyViewProps> = ({
     // Retry and Back to results together. Loading keeps the full width so the
     // view does not change width when the record arrives.
     const compact = status === 'not-found' || status === 'error';
+    const tileName = compact ? undefined : (organization?.name ?? name);
 
     return (
         <section className={`company-view popup-details${compact ? ' company-view--compact' : ''}`} data-testid="company-view"
                  data-organization-id={organizationId} aria-labelledby="organization-details-title">
             <div className="company-view-header">
-                <h2 id="organization-details-title" ref={headingRef} tabIndex={-1}>{heading}</h2>
-                <button type="button" className="btn btn-outline-light company-view-back" data-testid="company-back"
+                <div className={`company-view-identity${tileName === undefined ? '' : ' company-view-identity--tile'}`}>
+                    {tileName !== undefined && (
+                        <span className="organization-tile company-view-tile" aria-hidden="true">{companyInitial(tileName)}</span>
+                    )}
+                    <h2 id="organization-details-title" ref={headingRef} tabIndex={-1}>{heading}</h2>
+                </div>
+                <button type="button" className="company-view-back" data-testid="company-back"
                         onClick={onBack}>
                     <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
                     {' '}Back to results
@@ -98,11 +110,13 @@ const CompanyView: React.FC<CompanyViewProps> = ({
                     signInUrlTemplate={signInUrlTemplate}
                     onAsk={onAsk}
                     onSuggestCorrection={onSuggestCorrection}
+                    presetName={presetName}
                 />
             ) : (
                 <div className="card-body company-view-loading" data-testid="company-view-loading"
                      role="status" aria-busy="true">
-                    <p className="text-body-secondary mb-0">Loading company details…</p>
+                    <span className="visually-hidden">Loading company details…</span>
+                    <CompanyDetailsSkeleton/>
                 </div>
             )}
         </section>

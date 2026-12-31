@@ -1067,7 +1067,7 @@ describe('OrganizationList', () => {
 
             const cta = screen.getByTestId('company-sign-in-cta');
             expect(cta).toHaveAttribute('href', '/accounts/login/?next=%2F%3Fcompany%3D1');
-            expect(cta).toHaveTextContent('Sign in to ask about Organization 1');
+            expect(cta).toHaveTextContent('Sign in to see your fit and open jobs');
             expect(screen.queryByTestId('company-chat-cta')).not.toBeInTheDocument();
         });
 
@@ -2493,7 +2493,7 @@ describe('OrganizationList', () => {
             await screen.findByTestId('popup-details-grid');
             const fetched = (global.fetch as jest.Mock).mock.calls.map(([url]) => url);
             expect(fetched.filter((url) => url === '/api/organizations/9/')).toHaveLength(1);
-            expect(screen.getByRole('link', {name: 'https://org9.example.com'})).toBeInTheDocument();
+            expect(screen.getByRole('link', {name: 'org9.example.com'})).toBeInTheDocument();
         });
 
         describe('where the results land and which row takes focus (issue #486)', () => {

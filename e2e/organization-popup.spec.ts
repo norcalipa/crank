@@ -528,7 +528,8 @@ test.describe('label/value rows follow the view\'s width (#486b, fixture tier)',
                 return {rows, problems, viewWidth: Math.round(box.width)};
             });
             expect(result.viewWidth).toBeLessThanOrEqual(containerWidth);
-            expect(result.rows).toBeGreaterThan(5);
+            // The record and evidence rows; the profile facts sit in the header and cells (issue #619a).
+            expect(result.rows).toBeGreaterThan(4);
             expect(result.problems).toEqual([]);
             if (containerWidth <= 448) {
                 // 28rem or less: every row is stacked, as on a phone.

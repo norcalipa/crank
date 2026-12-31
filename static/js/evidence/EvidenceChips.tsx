@@ -7,6 +7,8 @@ interface EvidenceChipsProps {
     evidence?: EvidenceSummaryData | null;
     /** The company's first vesting comes in under a year (a profile fact, not evidence). */
     acceleratedVesting?: boolean;
+    /** Show every chip on as many lines as it takes, never a "+N" chip (the company view). */
+    wrap?: boolean;
 }
 
 interface ChipSpec {
@@ -55,7 +57,7 @@ export const evidenceChipSpecs = (evidence?: EvidenceSummaryData | null, acceler
 // chips (the 4th and later in a middle width, the 2nd and later in a very
 // narrow one) into a "+N" chip, whose title names them. The "+N" chips are
 // always in the markup; CSS shows the one that matches the room.
-const EvidenceChips: React.FC<EvidenceChipsProps> = ({evidence, acceleratedVesting}) => {
+const EvidenceChips: React.FC<EvidenceChipsProps> = ({evidence, acceleratedVesting, wrap}) => {
     const all = evidenceChipSpecs(evidence, acceleratedVesting);
     const more = (from: number, tier: string) => {
         const hidden = all.slice(from);
@@ -66,16 +68,20 @@ const EvidenceChips: React.FC<EvidenceChipsProps> = ({evidence, acceleratedVesti
         );
     };
     return (
-    <span className="crank-chips" data-testid="evidence-chips" data-chip-count={all.length}>
+    <span className={`crank-chips${wrap ? ' crank-chips--wrap' : ''}`} data-testid="evidence-chips" data-chip-count={all.length}>
         {all.map(chip => (
             <span key={chip.key} className={`crank-chip crank-chip--${chip.status}`} data-status={chip.status}
                   title={chip.status === 'vesting' ? VESTING_CHIP_SENTENCE : EVIDENCE_STATUS_META[chip.status].meaning}>
                 <span className="crank-chip-marker" aria-hidden="true">{chip.marker}</span>{chip.text}
             </span>
         ))}
-        {more(1, 'tiny')}
-        {more(2, 'narrow')}
-        {more(3, 'mid')}
+        {!wrap && (
+            <>
+                {more(1, 'tiny')}
+                {more(2, 'narrow')}
+                {more(3, 'mid')}
+            </>
+        )}
     </span>
     );
 };

@@ -77,7 +77,7 @@ describe('CompanyView evidence status (#473)', () => {
         mockProvenance(() => ok(payload()));
         open({isAuthenticated: true});
         expect(await screen.findByTestId('coverage-summary')).toBeInTheDocument();
-        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('1 of 2 rating dimensions');
+        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 1 of 2 dimensions');
         expect(screen.queryByTestId('coverage-rating')).toBeNull();
         expect(screen.getByTestId('last-updated').closest('.row')).toHaveTextContent('Record last edited');
         expect(screen.getByText('Editing the record does not re-verify facts.')).toBeInTheDocument();
@@ -97,7 +97,7 @@ describe('CompanyView evidence status (#473)', () => {
         mockProvenance(() => ok(payload()));
         open({organization: {...organization, rating_dimensions_total: undefined, rating_dimensions_covered: undefined}});
         await screen.findByTestId('coverage-summary');
-        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('50% of rating dimensions');
+        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 50% of dimensions');
     });
 
     test('shows the shaped skeleton while loading', async () => {
@@ -115,8 +115,11 @@ describe('CompanyView evidence status (#473)', () => {
         expect(screen.queryByTestId('suggest-correction-link')).toBeNull();
     });
 
-    const gridRow = (label: string) => Array.from(screen.getByTestId('popup-details-grid').querySelectorAll('.row'))
-        .find(row => row.textContent?.startsWith(label)) as HTMLElement;
+    const ROWS: Record<string, string> = {
+        'RTO Policy': 'company-detail-rto_policy', 'Funding Round': 'company-detail-funding_round',
+        'Accelerated Vesting': 'company-cell-accelerated_vesting',
+    };
+    const gridRow = (label: string) => screen.getByTestId(ROWS[label]);
 
     test('the profile grid shows no status until evidence loads, then follows the field evidence', async () => {
         mockProvenance(() => ok(payload({
@@ -341,9 +344,9 @@ describe('CompanyView evidence status (#473)', () => {
         const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
         mockProvenance(() => Promise.resolve({ok: false, status: 503, json: () => Promise.resolve({})}));
         open();
-        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('1 of 2 rating dimensions');
+        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 1 of 2 dimensions');
         await screen.findByTestId('provenance-unavailable');
-        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('1 of 2 rating dimensions');
+        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 1 of 2 dimensions');
         consoleSpy.mockRestore();
     });
 
@@ -475,10 +478,11 @@ describe('CompanyView evidence status (#473)', () => {
         expect(onSuggestCorrection).toHaveBeenCalledWith('company_details');
     });
 
-    test('the empty-state action links to sign-in when anonymous', async () => {
+    test('signed out, the empty state has no action of its own: the view\'s one sign-in button covers it', async () => {
         mockProvenance(() => ok(emptyPayload()));
         open({signInUrlTemplate: '/accounts/login/?next=/c/__COMPANY_ID__/'});
-        const action = await screen.findByTestId('evidence-empty-action');
-        expect(action).toHaveAttribute('href', '/accounts/login/?next=/c/1/');
+        await screen.findByTestId('coverage-summary');
+        expect(screen.queryByTestId('evidence-empty-action')).not.toBeInTheDocument();
+        expect(screen.getByTestId('company-sign-in-cta')).toHaveAttribute('href', '/accounts/login/?next=/c/1/');
     });
 });

@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
 import {createRoot} from "react-dom/client";
-import CompanyView, {CompanyViewStatus} from './company/CompanyView';
+import CompanyView, {companyInitial, CompanyViewStatus} from './company/CompanyView';
 import {CompanyDetailsOrganization, CorrectionSource} from './company/CompanyDetails';
 import {isCompanyId, parseCompanyId} from './company/companyId';
 import EvidenceChips from './evidence/EvidenceChips';
@@ -91,8 +91,7 @@ const SCORE_SCALE = 5;
 const scoreBarPercent = (score: number): number =>
     Math.min(100, Math.max(0, (score / SCORE_SCALE) * 100));
 
-// The logo tile's stand-in: the company's first letter (no logo is stored).
-const companyInitial = (name: string): string => (name.trim().charAt(0) || '?').toUpperCase();
+
 
 interface RankingPreset {
     id: number;
@@ -1452,6 +1451,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
                     status={view.status}
                     organization={view.organization as CompanyDetailsOrganization | null}
                     name={view.name}
+                    presetName={currentPreset && shortPresetName(currentPreset.name)}
                     isAuthenticated={signedIn}
                     signInUrlTemplate={this.props.signInUrlTemplate}
                     onBack={this.closeView}
