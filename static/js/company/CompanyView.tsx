@@ -1,9 +1,18 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
-import CompanyDetails, {CompanyDetailsOrganization, CorrectionSource} from './CompanyDetails';
+import CompanyDetails, {
+    ACTION_NAME_MAX, CompanyDetailsOrganization, CompanyDetailsSkeleton, CorrectionSource,
+} from './CompanyDetails';
 
 export type CompanyViewStatus = 'loading' | 'ready' | 'not-found' | 'error';
+
+/** The letter on a company's tile: no logo is stored. */
+export const companyInitial = (name: string): string => (name.trim().charAt(0) || '?').toUpperCase();
+
+/** A long joined name ("PricewaterhouseCoopers") may break before an inner capital, not mid-word. */
+const breakableName = (name: string): React.ReactNode => name.replace(/([a-z])(?=[A-Z])/g, '$1\n').split('\n')
+    .map((part, index) => <React.Fragment key={index}>{index > 0 && <wbr/>}{part}</React.Fragment>);
 
 export interface CompanyViewProps {
     organizationId: number;
@@ -12,6 +21,10 @@ export interface CompanyViewProps {
     organization: CompanyDetailsOrganization | null;
     // Heading while the record loads, when the list already knows the name.
     name?: string;
+    // The rated dimensions the list row promises; sizes the loading score card.
+    dimensions?: number;
+    // The list row's evidence counts: the chips are real while the record loads.
+    evidence?: CompanyDetailsOrganization['evidence'];
     isAuthenticated?: boolean;
     // See CompanyDetails.
     signInUrlTemplate?: string;
@@ -21,6 +34,8 @@ export interface CompanyViewProps {
     onRetry?: () => void;
     onAsk: () => void;
     onSuggestCorrection: (source: CorrectionSource, fieldKey?: string) => void;
+    // See CompanyDetails.
+    presetName?: string;
 }
 
 /**
@@ -36,12 +51,15 @@ const CompanyView: React.FC<CompanyViewProps> = ({
     status,
     organization,
     name,
+    dimensions,
+    evidence,
     isAuthenticated = false,
     signInUrlTemplate = '',
     onBack,
     onRetry,
     onAsk,
     onSuggestCorrection,
+    presetName,
 }) => {
     const headingRef = React.useRef<HTMLHeadingElement>(null);
 
@@ -52,26 +70,39 @@ const CompanyView: React.FC<CompanyViewProps> = ({
         headingRef.current?.focus({preventScroll: true});
     }, [organizationId]);
 
-    const heading = organization
-        ? organization.name
-        : (name ?? (status === 'not-found' ? 'Company not found' : (status === 'error' ? 'Company not loaded' : 'Loading company…')));
+    const companyName = organization?.name ?? name;
+    const heading = companyName !== undefined
+        ? breakableName(companyName)
+        : (status === 'not-found' ? 'Company not found' : (status === 'error' ? 'Company not loaded' : 'Loading…'));
 
     // Not found and load error are short: a compact block keeps the sentence,
     // Retry and Back to results together. Loading keeps the full width so the
     // view does not change width when the record arrives.
     const compact = status === 'not-found' || status === 'error';
+    // While loading, the tile holds its place even before the name is known.
+    const tileName = compact ? undefined : (companyName ?? '');
+    const longName = !compact && (companyName?.length ?? 0) > ACTION_NAME_MAX;
 
     return (
         <section className={`company-view popup-details${compact ? ' company-view--compact' : ''}`} data-testid="company-view"
                  data-organization-id={organizationId} aria-labelledby="organization-details-title">
             <div className="company-view-header">
-                <h2 id="organization-details-title" ref={headingRef} tabIndex={-1}>{heading}</h2>
-                <button type="button" className="btn btn-outline-light company-view-back" data-testid="company-back"
-                        onClick={onBack}>
-                    <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
-                    {' '}Back to results
-                </button>
-                <span className="assistant-slot" data-assistant-slot="title"></span>
+                <div className={`company-view-identity${tileName === undefined ? '' : ' company-view-identity--tile'}`}>
+                    {tileName !== undefined && (
+                        <span className="organization-tile company-view-tile" aria-hidden="true">{tileName && companyInitial(tileName)}</span>
+                    )}
+                    {/* The label keeps the name whole where the <wbr> would split it in two for a screen reader. */}
+                    <h2 id="organization-details-title" ref={headingRef} tabIndex={-1} aria-label={companyName}
+                        className={longName ? 'company-view-name--long' : undefined}>{heading}</h2>
+                </div>
+                <div className="company-view-controls">
+                    <button type="button" className="company-view-back" data-testid="company-back"
+                            onClick={onBack}>
+                        <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
+                        {' '}Back to results
+                    </button>
+                    <span className="assistant-slot" data-assistant-slot="title"></span>
+                </div>
             </div>
             {status === 'not-found' ? (
                 <div className="card-body company-view-not-found" data-testid="company-not-found" role="status">
@@ -98,11 +129,13 @@ const CompanyView: React.FC<CompanyViewProps> = ({
                     signInUrlTemplate={signInUrlTemplate}
                     onAsk={onAsk}
                     onSuggestCorrection={onSuggestCorrection}
+                    presetName={presetName}
                 />
             ) : (
                 <div className="card-body company-view-loading" data-testid="company-view-loading"
                      role="status" aria-busy="true">
-                    <p className="text-body-secondary mb-0">Loading company details…</p>
+                    <span className="visually-hidden">Loading company details…</span>
+                    <CompanyDetailsSkeleton dimensions={dimensions} unranked={name === undefined} evidence={evidence}/>
                 </div>
             )}
         </section>

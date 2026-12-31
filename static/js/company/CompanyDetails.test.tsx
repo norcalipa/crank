@@ -1,13 +1,13 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import '@testing-library/jest-dom';
-import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as React from 'react';
 
 import CompanyView from './CompanyView';
-import CompanyDetails, {CompanyDetailsOrganization} from './CompanyDetails';
+import CompanyDetails, {CompanyDetailsOrganization, sourceLimitWords} from './CompanyDetails';
 import {getWorkspaceSnapshot, resetWorkspaceForTests} from '../workspace/store';
 
 const company = (id: number, overrides: Partial<CompanyDetailsOrganization> = {}): CompanyDetailsOrganization => ({
@@ -144,8 +144,8 @@ describe('CompanyDetails', () => {
 
         const ids = Array.from(container.querySelectorAll('[data-testid]'))
             .map(node => node.getAttribute('data-testid'));
-        const order = ['company-handoff-actions', 'company-chat-cta', 'popup-details-grid',
-            'popup-details-score-card', 'rating-coverage', 'provenance-section', 'last-updated',
+        const order = ['popup-details-grid', 'company-view-meta', 'popup-details-score-card', 'rating-coverage',
+            'company-handoff-actions', 'company-chat-cta', 'provenance-section', 'last-updated',
             'added-to-catalog', 'no-observation', 'correction-action', 'suggest-correction-link'];
         expect(ids.filter(id => order.includes(id as string))).toEqual(order);
     });
@@ -209,7 +209,7 @@ describe('CompanyDetails', () => {
             signInUrlTemplate: '/accounts/login/?next=%2F%3Fcompany%3D__COMPANY_ID__',
         });
         await loaded();
-        expect(screen.getByTestId('company-sign-in-cta')).toHaveTextContent(`Sign in to ask about ${shown}`);
+        expect(screen.getByTestId('company-sign-in-cta')).toHaveTextContent('Sign in to see your fit and open jobs');
         expect(screen.getByTestId('company-sign-in-cta')).not.toHaveClass('btn-sm');
     });
 
@@ -383,8 +383,8 @@ describe('CompanyDetails', () => {
             expect(screen.getByRole('heading', {name: 'Company 2'})).toBeInTheDocument();
             expect(screen.queryByText('Culture')).not.toBeInTheDocument();
             expect(screen.queryByText('4.50')).not.toBeInTheDocument();
-            // With no breakdown, the card falls back to the company's own overall score.
-            expect(screen.getByText('Overall Score')).toBeInTheDocument();
+            // With no breakdown, the card still shows the company's own overall score, once.
+            expect(screen.getByTestId('popup-details-score-card')).toHaveTextContent('3.10 / 5');
             expect(screen.getByText('3.10')).toBeInTheDocument();
         });
 
@@ -410,7 +410,7 @@ describe('CompanyDetails', () => {
             expect(screen.getByRole('heading', {name: 'Company 2'})).toBeInTheDocument();
             expect(screen.queryByText('Culture')).not.toBeInTheDocument();
             expect(screen.queryByText('4.50')).not.toBeInTheDocument();
-            expect(screen.getByText('Overall Score')).toBeInTheDocument();
+            expect(screen.getByTestId('popup-details-score-card')).toHaveTextContent('3.10 / 5');
             expect(screen.getByText('3.10')).toBeInTheDocument();
         });
 
@@ -490,7 +490,7 @@ describe('CompanyDetails: fit, jobs and View jobs (issue #486, AC 15-18)', () =>
         renderDetails();
         await screen.findByTestId('fit-no-priorities');
         await screen.findByTestId('jobs-empty');
-        const order = ['company-handoff-actions', 'popup-details-grid', 'company-fit', 'company-jobs', 'provenance-section'];
+        const order = ['popup-details-grid', 'company-handoff-actions', 'company-fit', 'company-jobs', 'provenance-section'];
         await screen.findByTestId('provenance-section');
         const nodes = order.map(id => screen.getByTestId(id));
         for (let i = 1; i < nodes.length; i += 1) {
@@ -513,17 +513,22 @@ describe('CompanyDetails: fit, jobs and View jobs (issue #486, AC 15-18)', () =>
         expect(screen.getByTestId('company-view-jobs')).toHaveTextContent('View jobs');
     });
 
-    test('View jobs is there when signed out and lands on the sign-in prompt, with no request', async () => {
-        Element.prototype.scrollIntoView = jest.fn();
-        renderDetails({isAuthenticated: false, signInUrlTemplate: '/accounts/login/?next=%2F%3Fcompany%3D__COMPANY_ID__'});
-        fireEvent.click(screen.getByTestId('company-view-jobs'));
-        expect(screen.getByRole('heading', {name: 'Open jobs'})).toHaveFocus();
-        expect(screen.getByTestId('jobs-sign-in')).toBeInTheDocument();
-        expect(screen.getByTestId('fit-sign-in').querySelector('a')).toHaveAttribute(
-            'href', '/accounts/login/?next=%2F%3Fcompany%3D1');
-        await screen.findByTestId('provenance-section');
-        const urls = (global.fetch as jest.Mock).mock.calls.map(([url]) => String(url));
-        expect(urls.filter(url => url.includes('/fit/') || url.includes('/jobs/'))).toEqual([]);
+    test('signed out there is one sign-in control, no fit, jobs or jump buttons, and no private request', async () => {
+        const {container} = renderDetails({
+            isAuthenticated: false, signInUrlTemplate: '/accounts/login/?next=%2F%3Fcompany%3D__COMPANY_ID__',
+        });
+        await loaded();
+
+        const signIn = Array.from(container.querySelectorAll('a, button'))
+            .filter(node => /^\s*Sign in/.test(node.textContent || ''));
+        expect(signIn).toEqual([screen.getByTestId('company-sign-in-cta')]);
+        expect(signIn[0]).toHaveTextContent('Sign in to see your fit and open jobs');
+        expect(signIn[0]).toHaveAttribute('href', '/accounts/login/?next=%2F%3Fcompany%3D1');
+        for (const testId of ['company-fit', 'company-jobs', 'company-see-fit', 'company-view-jobs', 'evidence-empty-action']) {
+            expect(screen.queryByTestId(testId)).not.toBeInTheDocument();
+        }
+        const urls = (global.fetch as jest.Mock).mock.calls.map(call => String(call[0]));
+        expect(urls.filter(url => /\/(fit|jobs)\/$/.test(url))).toEqual([]);
     });
 
     test('the priorities control opens the editor and the assistant', async () => {
@@ -694,11 +699,244 @@ describe('CompanyDetails: the stored website address (issue #587)', () => {
             expect(text.querySelector('a')).toBeNull();
         });
 
-    test('a good address is linked, and the visible text is the stored one', () => {
-        renderWith('https://acme.example.test');
-        const link = screen.getByRole('link', {name: 'https://acme.example.test'});
-        expect(link).toHaveAttribute('href', 'https://acme.example.test/');
+    test.each([
+        ['https://acme.example.test', 'acme.example.test'],
+        ['https://acme.example.test/about/', 'acme.example.test/about'],
+        // Only the secure prefix is left out; an insecure address still says so.
+        ['http://acme.example.test', 'http://acme.example.test'],
+    ])('a good address is linked: %s reads "%s"', (stored, shown) => {
+        renderWith(stored);
+        const link = screen.getByRole('link', {name: shown});
+        expect(link).toHaveAttribute('href', new URL(stored).href);
         expect(link).toHaveAttribute('target', '_blank');
         expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+});
+
+describe('CompanyDetails: header details, chips and score card (issue #619a)', () => {
+    let errorSpy: jest.SpyInstance;
+    const summary = {verified: 2, stale: 0, unknown: 5, total: 7, fact_coverage: 2,
+        last_verified_at: '2026-11-20T01:00:00Z', pending_review: 0};
+
+    beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => errorSpy.mockRestore());
+
+    const show = (organization: CompanyDetailsOrganization, body: Reply | Promise<Reply> = reply(provenance(organization.id)),
+                  props: Partial<React.ComponentProps<typeof CompanyDetails>> = {}) => {
+        mockFetch([
+            ['/scores/', reply([{type__name: 'Culture', avg_score: 4.5}])],
+            ['/provenance/', body],
+            ['/api/company-corrections/', reply({corrections: []})],
+        ]);
+        return render(<CompanyDetails organization={organization} onAsk={() => {}}
+                                      onSuggestCorrection={() => {}} {...props}/>);
+    };
+
+    test('each detail has a decorative icon and a spoken label, and the https prefix is not shown', async () => {
+        show(company(1, {url: 'https://company-1.example/', type: 'N'}));
+        await loaded();
+        for (const [key, label] of [['funding_round', 'Funding Round: '], ['rto_policy', 'RTO Policy: '],
+            ['url', 'Website: ']]) {
+            const item = screen.getByTestId(`company-detail-${key}`);
+            expect(item.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
+            expect(item.querySelector('.visually-hidden')?.textContent).toBe(label);
+        }
+        const link = within(screen.getByTestId('company-detail-url')).getByRole('link');
+        expect(link).toHaveTextContent('company-1.example');
+        expect(link).toHaveAttribute('href', 'https://company-1.example/');
+    });
+
+    test('a non-profit says its type in the fact cells, not in the details row the skeleton drew', async () => {
+        show(company(1, {type: 'N'}));
+        await loaded();
+        expect(screen.getByTestId('company-cell-type')).toHaveTextContent('TypeNon-Profit Organization');
+        expect(screen.queryByTestId('company-detail-type')).not.toBeInTheDocument();
+    });
+
+    test.each([
+        ['a ranked company draws one bar a dimension', 1, 'TABLE', 3],
+        ['an unranked company says so in the note that replaces it', undefined, 'P', 0],
+    ])('while scores load, %s', async (_case, ranking, tag, bars) => {
+        show(company(1, {ranking, rating_dimensions_covered: 3, rating_dimensions_total: 9}));
+        const scores = screen.getByTestId('scores-loading');
+        expect(scores.tagName).toBe(tag);
+        expect(scores).toHaveAttribute('aria-busy', 'true');
+        expect(scores).toHaveTextContent('Loading scores...');
+        expect(scores.querySelectorAll('.company-view-bone--row')).toHaveLength(bars);
+        await loaded();
+    });
+
+    test('a detail without a value is not rendered', async () => {
+        show(company(1, {funding_round: '', rto_policy: '', type: undefined, url: ''}));
+        await loaded();
+        expect(screen.queryAllByTestId(/^company-detail-/)).toEqual([]);
+    });
+
+    test('no fact is printed twice above the evidence section', async () => {
+        // No accepted evidence, so no "source says" note repeats a word of the value.
+        show(company(1, {ranking: 1, avg_score: 4.85, avg_scores: []}), reply(provenance(1, {fields: []})));
+        await loaded();
+        const above = screen.getByTestId('popup-details-grid').textContent as string;
+        for (const text of ['Seed', 'Remote', '4.85', 'Gives Ratings']) {
+            expect(above.split(text)).toHaveLength(2);
+        }
+        expect(above).not.toContain('Company (for profit)');
+        expect(screen.queryByTestId('company-cell-type')).not.toBeInTheDocument();
+        expect(screen.queryByText('Overall Score')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Vests/)).not.toBeInTheDocument();
+    });
+
+    test('the checked date is the reader\'s day, not the UTC one', async () => {
+        const format = jest.spyOn(Date.prototype, 'toLocaleDateString');
+        show(company(1, {evidence: {...summary, last_verified_at: '2026-12-31T02:00:00Z'}}),
+            reply(provenance(1, {summary: {...summary, last_verified_at: '2026-12-31T02:00:00Z'}})));
+        await loaded();
+        const shown = new Date('2026-12-31T02:00:00Z').toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'});
+        expect(screen.getByTestId('company-view-chips')).toHaveTextContent(`Checked ${shown}`);
+        expect(format.mock.calls.filter(([, options]) => options?.timeZone)).toEqual([]);
+        format.mockRestore();
+    });
+
+    describe('source limits', () => {
+        test.each([
+            ['Remote', 'Remote', {countries: ['US']}, 'Source covers US only'],
+            ['remote ', 'Remote', {countries: ['US', 'CA'], claimed_domain: 'x.example'}, 'Source covers US, CA only'],
+            ['Remote', 'Remote', {countries: 'US'}, 'Source covers US only'],
+            ['Remote', 'Remote', {role_families: ['eng']}, 'Source covers only part of the company'],
+            ['Remote', 'Remote', {countries: ['US'], role_families: ['eng']}, 'Source covers only part of the company'],
+            ['Remote', 'Remote', {claimed_domain: 'x.example'}, null],
+            ['Remote', 'Remote', null, null],
+            ['Hybrid', 'Remote', {countries: ['US']}, null],
+            ['Remote', undefined, {countries: ['US']}, null],
+        ])('%j against %j scoped %j reads %j', (value, shownValue, scope, words) => {
+            expect(sourceLimitWords(value, shownValue, scope)).toBe(words);
+        });
+    });
+
+    test('a company with a score but no rank shows no large figure or bar, and keeps the score line', async () => {
+        const {container} = show(company(1, {ranking: undefined, avg_score: 3.5, avg_scores: []}));
+        await loaded();
+        expect(screen.getByTestId('not-ranked')).toBeInTheDocument();
+        expect(container.querySelector('.organization-score-bar')).toBeNull();
+        expect(screen.getByText('Overall Score')).toBeInTheDocument();
+        expect(screen.getByText('3.50')).toBeInTheDocument();
+    });
+
+    test('the preset is named, coverage is counted in dimensions and the bar stays within its track', async () => {
+        const {container} = show(company(1, {avg_score: 6, rating_dimensions_covered: 1, rating_dimensions_total: 2}),
+            undefined, {presetName: 'E2E Default'});
+        await loaded();
+        expect(screen.getByTestId('company-score-preset')).toHaveTextContent('E2E Default preset');
+        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 1 of 2 dimensions');
+        expect((container.querySelector('.organization-score-bar > span') as HTMLElement).style.width).toBe('100%');
+    });
+
+    test('while evidence loads the row\'s counts are shown and the badges hold their room; the company\'s own replace them', async () => {
+        let answer: (value: Reply) => void = () => {};
+        const {container} = show(company(1, {evidence: {...summary, verified: 1, unknown: 6}}),
+            new Promise<Reply>(resolve => { answer = resolve; }));
+        expect(screen.getByTestId('company-view-chips')).toHaveTextContent('1 verified');
+        expect(container.querySelectorAll('.company-view-badge-placeholder')).toHaveLength(3);
+        await act(async () => answer(reply(provenance(1, {summary}))));
+        expect(container.querySelector('.company-view-badge-placeholder')).toBeNull();
+        expect(screen.getByTestId('company-view-chips')).toHaveTextContent('2 verified');
+        // The UTC day, as on the rankings row.
+        expect(screen.getByTestId('company-view-chips')).toHaveTextContent('Checked Nov 20, 2026');
+    });
+
+    test('with no row counts a shape stands in while evidence loads, never "Never checked"', async () => {
+        show(company(1), new Promise<Reply>(() => {}));
+        const chips = screen.getByTestId('company-view-chips');
+        expect(chips.querySelector('.company-view-bone')).toBeInTheDocument();
+        expect(chips).not.toHaveTextContent('Never checked');
+    });
+
+    test('a company never checked says so, with no "Checked" date', async () => {
+        show(company(1), reply(provenance(1, {summary: {...summary, verified: 0, unknown: 7, last_verified_at: null}})));
+        await loaded();
+        const chips = screen.getByTestId('company-view-chips');
+        expect(chips).toHaveTextContent('Never checked');
+        expect(chips).not.toHaveTextContent(/Checked [A-Z]/);
+    });
+
+    test('evidence that failed to load leaves no chips when the list had none', async () => {
+        show(company(1), reply({}, 500));
+        await screen.findByTestId('provenance-unavailable');
+        expect(screen.getByTestId('company-view-chips')).toBeEmptyDOMElement();
+        expect(screen.queryByTestId('company-handoff-actions')).not.toBeInTheDocument();
+    });
+
+    test('without coverage figures the card says zero percent; the yes/no facts read either way', async () => {
+        show(company(1, {profile_completeness: undefined, gives_ratings: false, accelerated_vesting: false}));
+        await loaded();
+        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 0% of dimensions');
+        expect(screen.getByTestId('company-cell-gives_ratings')).toHaveTextContent('No');
+        expect(screen.getByTestId('company-cell-accelerated_vesting')).toHaveTextContent('No');
+    });
+
+    test('a record without the yes/no facts has no cells for them', async () => {
+        show(company(1, {gives_ratings: undefined, accelerated_vesting: undefined as unknown as boolean}));
+        await loaded();
+        expect(screen.queryByTestId('company-cell-gives_ratings')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('company-cell-accelerated_vesting')).not.toBeInTheDocument();
+    });
+});
+
+describe('CompanyDetails: review round 1 of the top half (issue #619a)', () => {
+    let errorSpy: jest.SpyInstance;
+    let scrollIntoView: jest.Mock;
+
+    beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        scrollIntoView = jest.fn();
+        Element.prototype.scrollIntoView = scrollIntoView;
+    });
+    afterEach(() => errorSpy.mockRestore());
+
+    const show = (organization: CompanyDetailsOrganization) => {
+        mockFetch([
+            ['/scores/', reply([{type__name: 'Culture', avg_score: 4.5}])],
+            ['/provenance/', reply(provenance(1))],
+        ]);
+        return render(<CompanyDetails organization={organization} onAsk={() => {}} onSuggestCorrection={() => {}}/>);
+    };
+
+    test('a fact has one name in the header detail, its badge and its note', async () => {
+        show(company(1));
+        await loaded();
+        const item = screen.getByTestId('company-detail-rto_policy');
+        const [spoken, badgeField] = Array.from(item.querySelectorAll('.visually-hidden')).map(node => node.textContent);
+        expect(spoken).toBe('RTO Policy: ');
+        expect(badgeField).toBe('RTO Policy: ');
+        expect(screen.getByTestId('profile-differs-rto_policy'))
+            .toHaveTextContent('RTO Policy: source says “Remote first” (see Field evidence)');
+    });
+
+    test('"Field evidence" in a note moves focus to the evidence heading and scrolls to it', async () => {
+        show(company(1));
+        await loaded();
+        fireEvent.click(within(screen.getByTestId('profile-differs-rto_policy'))
+            .getByRole('button', {name: 'Field evidence'}));
+        const heading = screen.getByRole('heading', {name: 'Data Freshness & Sources'});
+        expect(heading).toHaveFocus();
+        expect(scrollIntoView).toHaveBeenCalledWith({block: 'start'});
+        expect(scrollIntoView.mock.contexts[0]).toBe(heading);
+    });
+
+    test('the source notes are keyed, so React has nothing to warn about', async () => {
+        show(company(1));
+        await loaded();
+        expect(screen.getByTestId('company-source-notes')).toBeInTheDocument();
+        expect(errorSpy.mock.calls.filter(call => String(call[0]).includes('unique "key" prop'))).toEqual([]);
+    });
+
+    test('a ranked row with a null preset average shows zero, as its rankings row does', async () => {
+        show(company(1, {avg_score: null as unknown as number}));
+        await loaded();
+        const card = screen.getByTestId('popup-details-score-card');
+        expect(card.querySelector('.organization-score-value')).toHaveTextContent('0.00');
+        expect(card.querySelector<HTMLElement>('.organization-score-bar > span')!.style.width).toBe('0%');
     });
 });
