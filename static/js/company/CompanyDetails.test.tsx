@@ -676,3 +676,29 @@ describe('CompanyDetails: fit, jobs and View jobs (issue #486, AC 15-18)', () =>
         });
     });
 });
+
+describe('CompanyDetails: the stored website address (issue #587)', () => {
+    beforeEach(() => {
+        global.fetch = jest.fn().mockImplementation(() => new Promise(() => {}));
+    });
+
+    const renderWith = (url: string) => render(
+        <CompanyDetails organization={company(1, {url})} isAuthenticated onAsk={() => {}}
+                        onSuggestCorrection={() => {}}/>);
+
+    test.each(['javascript:alert(1)', 'data:text/html,x', '/about', 'acme.com'])(
+        '%p is printed without a link', (url) => {
+            renderWith(url);
+            const text = screen.getByText(url);
+            expect(text.closest('a')).toBeNull();
+            expect(text.querySelector('a')).toBeNull();
+        });
+
+    test('a good address is linked, and the visible text is the stored one', () => {
+        renderWith('https://acme.example.test');
+        const link = screen.getByRole('link', {name: 'https://acme.example.test'});
+        expect(link).toHaveAttribute('href', 'https://acme.example.test/');
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+});

@@ -5,6 +5,7 @@ import EvidenceSummary from '../evidence/EvidenceSummary';
 import {EvidenceSummaryData, fundingRoundLabel, rtoPolicyLabel} from '../labels';
 import {parseCompanyId} from '../company/companyId';
 import {openWorkspaceCompany} from '../workspace/store';
+import {safeHttpUrl} from '../safeUrl';
 import type {JobResult, OrganizationResult, StructuredResults} from './types';
 
 export function formatCompensation(comp: JobResult['compensation']): string {
@@ -28,6 +29,7 @@ export function JobCard({job}: {job: JobResult}) {
     const freshness = job.observed_at
         ? new Date(job.observed_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})
         : '';
+    const listing = safeHttpUrl(job.canonical_url);
     return (
         <article
             className="job-card border rounded p-2 mb-2"
@@ -45,9 +47,9 @@ export function JobCard({job}: {job: JobResult}) {
                 {job.remote ? ' · Remote' : ''}
             </div>
             {comp && <div className="small">{comp}</div>}
-            {job.canonical_url && (
+            {listing && (
                 <a
-                    href={job.canonical_url}
+                    href={listing}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="small d-inline-block mt-1"
@@ -89,6 +91,7 @@ export function OrgCard({org}: {org: OrganizationResult}) {
     const funding = fundingRoundLabel(org.funding_round);
     const rto = rtoPolicyLabel(org.rto_policy);
     const evidence = isEvidenceSummary(org.evidence) ? org.evidence : null;
+    const website = safeHttpUrl(org.url);
     return (
         <article
             className="org-card border rounded p-2 mb-2"
@@ -131,9 +134,9 @@ export function OrgCard({org}: {org: OrganizationResult}) {
                     View company
                 </a>
             )}
-            {org.url && (
+            {website && (
                 <a
-                    href={org.url}
+                    href={website}
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`Website of ${org.name} (opens in a new tab)`}

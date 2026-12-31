@@ -5,7 +5,7 @@ import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import * as React from 'react';
 
 import * as store from '../workspace/store';
-import JobsSection, {CompanyJob, CompanyJobs, MAX_COMPANY_JOBS, jobMeta, payPeriodText, payText, postingUrl} from './JobsSection';
+import JobsSection, {CompanyJob, CompanyJobs, MAX_COMPANY_JOBS, jobMeta, payPeriodText, payText} from './JobsSection';
 
 const job = (overrides: Partial<CompanyJob> = {}): CompanyJob => ({
     id: 1, title: 'Staff Engineer', location_text: 'Remote (US)', is_remote: true,
@@ -187,16 +187,7 @@ describe('JobsSection (issue #486, AC 17)', () => {
     });
 });
 
-describe('postingUrl and payText', () => {
-    test('only http(s) addresses become links', () => {
-        expect(postingUrl('https://a.example.test/x')).toBe('https://a.example.test/x');
-        expect(postingUrl('http://a.example.test/')).toBe('http://a.example.test/');
-        expect(postingUrl('javascript:alert(1)')).toBeNull();
-        expect(postingUrl('ftp://a.example.test')).toBeNull();
-        expect(postingUrl('not a url')).toBeNull();
-        expect(postingUrl(undefined)).toBeNull();
-    });
-
+describe('payText', () => {
     test('pay is shown as published and nothing is inferred', () => {
         expect(payText(job())).toBe('USD 150,000–190,000 per year');
         expect(payText(job({compensation_max: null}))).toBe('USD 150,000 per year');

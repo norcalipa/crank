@@ -5,8 +5,8 @@ import {render, screen, within} from '@testing-library/react';
 import * as React from 'react';
 
 import {resetWorkspaceForTests, registerCompanyTarget} from '../workspace/store';
-import {OrgCard, ResultCards} from './ResultCards';
-import type {OrganizationResult} from './types';
+import {JobCard, OrgCard, ResultCards} from './ResultCards';
+import type {JobResult, OrganizationResult} from './types';
 
 // Assistant organization cards show the same facts / last verified / pending
 // review summary as the rankings, with the model's labels (issue #473).
@@ -115,7 +115,7 @@ describe('OrgCard "View company" (issue #486, AC 20)', () => {
         expect(view).toHaveAttribute('href', '/?company=7');
         expect(view).toHaveAccessibleName('View company: Acme Corp');
         const site = screen.getByRole('link', {name: 'Website of Acme Corp (opens in a new tab)'});
-        expect(site).toHaveAttribute('href', 'https://acme.example.test');
+        expect(site).toHaveAttribute('href', 'https://acme.example.test/');
         expect(site).toHaveAttribute('rel', 'noopener noreferrer');
         expect(screen.queryByText(/Details/)).toBeNull();
         // The arrow is an icon from the set the view uses, not a glyph.
@@ -169,5 +169,49 @@ describe('OrgCard "View company" (issue #486, AC 20)', () => {
         }
         expect(target).not.toHaveBeenCalled();
         unregister();
+    });
+});
+
+// Issue #587: a stored address becomes a link only when it is http(s).
+describe('stored addresses on the cards (issue #587)', () => {
+    const bad = ['javascript:alert(1)', 'data:text/html,x', '/about', ''];
+    const job = (canonical_url: string): JobResult => ({
+        id: 3, title: 'Staff Engineer', organization_name: 'Acme Corp', location: 'Berlin', remote: false,
+        compensation: {min: 100, max: 200, currency: 'EUR', interval: 'year'}, canonical_url, observed_at: null, updated_at: null,
+    });
+
+    test.each(bad)('the company card shows its text without a website link for %p', (url) => {
+        render(<OrgCard org={org({url})}/>);
+        const card = screen.getByRole('article', {name: 'Organization: Acme Corp'});
+        expect(within(card).queryByRole('link', {name: /Website/})).toBeNull();
+        expect(card).not.toHaveTextContent('Website');
+        expect(card).toHaveTextContent('Acme Corp');
+        expect(card).toHaveTextContent('Other Private · In-Office');
+        expect(within(card).getByRole('link', {name: 'View company: Acme Corp'})).toBeInTheDocument();
+        expect(within(card).getByTestId('suggest-correction-org-7')).toBeInTheDocument();
+    });
+
+    test.each(bad)('the job card shows its text without a listing link for %p', (url) => {
+        render(<JobCard job={job(url)}/>);
+        const card = screen.getByRole('article', {name: 'Job: Staff Engineer at Acme Corp'});
+        expect(within(card).queryByRole('link')).toBeNull();
+        expect(card).not.toHaveTextContent('View listing');
+        expect(card).toHaveTextContent('Staff Engineer');
+        expect(card).toHaveTextContent('Acme Corp · Berlin');
+        expect(card).toHaveTextContent('100-200 EUR year');
+    });
+
+    test('a good listing address is linked, normalized, in a new tab', () => {
+        render(<JobCard job={job('https://jobs.example.test')}/>);
+        const link = screen.getByRole('link', {name: 'Open listing for Staff Engineer (opens in a new tab)'});
+        expect(link).toHaveAttribute('href', 'https://jobs.example.test/');
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+
+    test('a good website address opens in a new tab', () => {
+        render(<OrgCard org={org({url: 'https://acme.example.test'})}/>);
+        expect(screen.getByRole('link', {name: 'Website of Acme Corp (opens in a new tab)'}))
+            .toHaveAttribute('target', '_blank');
     });
 });

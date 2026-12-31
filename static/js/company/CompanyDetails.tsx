@@ -5,6 +5,7 @@ import {EvidenceStatusKey, FUNDING_ROUND_LABELS, RTO_POLICY_LABELS, fieldKeyLabe
 import EvidenceBadge from '../evidence/EvidenceBadge';
 import EvidenceDetails, {EvidenceSkeleton} from '../evidence/EvidenceDetails';
 import {openAssistant, setPrioritiesEditorOpen} from '../workspace/store';
+import {safeHttpUrl} from '../safeUrl';
 import {prioritiesSurface} from '../priorities/surface';
 import FitSection from './FitSection';
 import JobsSection from './JobsSection';
@@ -246,6 +247,8 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     const rtoPolicyMap = RTO_POLICY_LABELS;
 
     // Map organization type codes to display names
+    const website = safeHttpUrl(organization.url);
+
     const typeMap: Record<string, string> = {
         'C': 'Company (for profit)',
         'N': 'Non-Profit Organization'
@@ -315,7 +318,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                     <div className="row mb-3">
                         <div className="col-5 text-end fw-bold">URL:</div>
                         <div className="col-7">
-                            {organization.url && <a href={organization.url} target="_blank" rel="noopener noreferrer">{organization.url}</a>}
+                            {website ? <a href={website} target="_blank" rel="noopener noreferrer">{organization.url}</a> : organization.url}
                         </div>
                     </div>
                     <div className="row mb-3">

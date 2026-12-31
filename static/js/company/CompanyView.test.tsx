@@ -248,7 +248,7 @@ describe('CompanyView', () => {
         const urlLink = screen.getByText('https://testcompany.com');
         expect(urlLink).toBeInTheDocument();
         expect(urlLink.tagName).toBe('A');
-        expect(urlLink).toHaveAttribute('href', 'https://testcompany.com');
+        expect(urlLink).toHaveAttribute('href', 'https://testcompany.com/');
         expect(urlLink).toHaveAttribute('target', '_blank');
         expect(urlLink).toHaveAttribute('rel', 'noopener noreferrer');
     });
