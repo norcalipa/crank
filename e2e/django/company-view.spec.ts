@@ -2342,7 +2342,9 @@ test.describe('company view header and score card (issue #619a)', () => {
             await page.goto('/');
             await page.getByRole('button', {name: LONG}).locator('visible=true').first().click();
             await expect(view(page).getByTestId('provenance-section')).toBeVisible();
-            expect((await measure(page)).name).toEqual({size: size.name, weight: '700', cut: false});
+            // On a phone a very long name is a smaller heading (issue #619a).
+            const headingSize = size.width < 768 ? '20px' : size.name;
+            expect((await measure(page)).name).toEqual({size: headingSize, weight: '700', cut: false});
             await expectNoHorizontalOverflow(page);
         });
     }

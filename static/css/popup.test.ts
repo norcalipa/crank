@@ -1148,7 +1148,9 @@ describe('company view header and score card (issue #619a)', () => {
     };
 
     it('draws the company tile, on rankings rows and the company view, in the one tile palette', () => {
-        expect(rule('.organization-tile')).toMatch(/border: 1px solid #24364b;[\s\S]*background: #142235;\s*color: #93c5fd;/);
+        // The edge is the stronger in-palette one, so the tile reads on a row and on the view.
+        expect(rule('.organization-tile')).toMatch(
+            /border: 1px solid color-mix\(in srgb, var\(--bs-primary\) 45%, transparent\);[\s\S]*background: #142235;\s*color: #93c5fd;/);
     });
 
     it('lets the company view\'s chips wrap, outside the rows\' folding container', () => {
@@ -1163,5 +1165,36 @@ describe('company view header and score card (issue #619a)', () => {
             expect(pill).toContain(declaration);
             expect(back).toContain(declaration);
         }
+    });
+});
+
+describe('company view visual review fixes (issue #619a)', () => {
+    const popupCss = fs.readFileSync(path.join(__dirname, 'popup.css'), 'utf8');
+
+    it('keeps the section rules on the gutter, with a unit calc() accepts', () => {
+        expect(popupCss).toMatch(/\.company-view \.company-view-evidence \.row \{ --bs-gutter-x: 0rem; \}/);
+    });
+
+    it('gives the header controls a 3:1 edge and one amber focus ring', () => {
+        expect(popupCss).toMatch(/\.company-view \.company-view-back,\s*\.company-view \.company-view-header \.assistant-launcher \{\s*border-color: #64748b;/);
+        expect(popupCss).toMatch(/\.company-view-back:focus-visible,\s*\.company-view \.company-view-details a:focus-visible \{\s*outline: 3px solid var\(--bs-warning\);/);
+    });
+
+    it('reserves the loading score card a row for each rated dimension', () => {
+        expect(popupCss).toMatch(/\.company-view-skeleton \.popup-details-scores \{[^}]*min-height: calc\(11\.725rem \+ \(var\(--company-dimensions, 1\) - 1\) \* 1\.3875rem\);/);
+    });
+
+    it('keeps the loading card of a company with no list row as short as an unranked one', () => {
+        expect(popupCss).toMatch(/\.company-view-skeleton--unranked \.popup-details-scores \{\s*min-height: 4\.75rem;/);
+    });
+
+    it('puts the controls above the name between a phone and a wide view, and narrows the score column beside a docked assistant', () => {
+        expect(popupCss).toMatch(/@container company-view \(max-width: 36rem\) \{\s*\.company-view:not\(\.company-view--compact\) \.company-view-identity \{\s*order: 1;\s*flex-basis: 100%;/);
+        expect(popupCss).toMatch(/@container company-view \(min-width: 43rem\) and \(max-width: 45\.99rem\) \{[^}]*grid-template-columns: minmax\(0, 1fr\) 16rem;/);
+    });
+
+    it('lines the fact values up whatever their labels do, and leaves score rows unlit', () => {
+        expect(popupCss).toMatch(/\.company-view-cells > div \{[^}]*grid-template-rows: subgrid;/);
+        expect(popupCss).toMatch(/\.popup-details-scores \.table tbody tr:hover td \{\s*background-color: transparent !important;/);
     });
 });

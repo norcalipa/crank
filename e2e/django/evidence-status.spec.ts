@@ -105,7 +105,10 @@ for (const [width, height] of [[1280, 800], [375, 800]] as const) {
             await expect(rto).not.toContainText('Profile data');
             const funding = grid.getByTestId('company-detail-funding_round');
             await expect(funding).toContainText('Profile data');
-            await expect(funding.getByTestId('profile-differs-funding_round')).toContainText('Sourced value: \u201cSeries B\u201d');
+            // The note sits under the fact cells, so it moves nothing above it.
+            await expect(grid.getByTestId('company-source-notes').getByTestId('profile-differs-funding_round'))
+                .toContainText('Funding round: Sourced value: \u201cSeries B\u201d');
+            await expect(funding.getByTestId('profile-differs-funding_round')).toHaveCount(0);
             await expect(funding).not.toContainText('Verified');
             await expect(funding).not.toContainText('Stale');
         });

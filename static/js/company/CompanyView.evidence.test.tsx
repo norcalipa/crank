@@ -137,7 +137,7 @@ describe('CompanyView evidence status (#473)', () => {
         expect(screen.getByTestId('popup-details-grid').querySelector('.evidence-badge-profile')).toBeNull();
     });
 
-    test('the profile grid falls back to Profile data, with a pending marker, for fields without evidence', async () => {
+    test('the profile grid falls back to Profile data and leaves a pending suggestion to the chip', async () => {
         mockProvenance(() => ok(payload({
             fields: [field('public_status')],
             unverified_fields: ['rto_policy', 'funding_round'],
@@ -150,7 +150,10 @@ describe('CompanyView evidence status (#473)', () => {
         expect(gridRow('RTO Policy').querySelector('.evidence-badge-profile')).toHaveTextContent('Profile data');
         const funding = gridRow('Funding Round');
         expect(funding.querySelector('.evidence-badge-profile')).not.toBeNull();
-        expect(funding.querySelector('.evidence-badge-pending')).toHaveTextContent('Pending review');
+        expect(funding.querySelector('.evidence-badge-pending')).toBeNull();
+        // Said once, by the chip.
+        expect(screen.getByTestId('popup-details-grid').textContent!.split('Pending review')).toHaveLength(2);
+        expect(screen.getByTestId('company-view-chips')).toHaveTextContent('Pending review');
     });
 
     test('after an accepted correction the grid does not certify the profile value it contradicts', async () => {
@@ -163,7 +166,22 @@ describe('CompanyView evidence status (#473)', () => {
         const rto = gridRow('RTO Policy');
         expect(rto.querySelector('.evidence-badge-verified')).toBeNull();
         expect(rto.querySelector('.evidence-badge-profile')).toHaveTextContent('Profile data');
-        expect(screen.getByTestId('profile-differs-rto_policy')).toHaveTextContent('Sourced value: “Hybrid”');
+        const note = screen.getByTestId('profile-differs-rto_policy');
+        expect(note).toHaveTextContent('Office policy: Sourced value: “Hybrid” (see Field evidence)');
+        // Under the fact cells, not in the details row above the score card.
+        expect(rto).not.toContainElement(note);
+        expect(screen.getByTestId('company-source-notes')).toContainElement(note);
+    });
+
+    test('a source that says the same words but covers part of the company says so under the cells', async () => {
+        mockProvenance(() => ok(payload({
+            fields: [field('rto_policy', {scope: {countries: ['US']}, agrees_with_displayed: false})],
+            unverified_fields: [], pending_review: [], review_by_field: {},
+        })));
+        open();
+        await screen.findByTestId('coverage-summary');
+        expect(screen.getByTestId('profile-differs-rto_policy'))
+            .toHaveTextContent('Office policy: Source covers US only (see Field evidence)');
     });
 
     test('the sourced-value note clips a long free-text evidence value', async () => {

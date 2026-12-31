@@ -7,7 +7,7 @@ import * as path from 'path';
 import * as React from 'react';
 
 import CompanyView from './CompanyView';
-import CompanyDetails, {CompanyDetailsOrganization} from './CompanyDetails';
+import CompanyDetails, {CompanyDetailsOrganization, sourceLimitWords} from './CompanyDetails';
 import {getWorkspaceSnapshot, resetWorkspaceForTests} from '../workspace/store';
 
 const company = (id: number, overrides: Partial<CompanyDetailsOrganization> = {}): CompanyDetailsOrganization => ({
@@ -735,8 +735,9 @@ describe('CompanyDetails: header details, chips and score card (issue #619a)', (
     };
 
     test('each detail has a decorative icon and a spoken label, and the https prefix is not shown', async () => {
-        show(company(1, {url: 'https://company-1.example/'}));
+        show(company(1, {url: 'https://company-1.example/', type: 'N'}));
         await loaded();
+        expect(screen.getByTestId('company-detail-type')).toHaveTextContent('Non-Profit Organization');
         for (const [key, label] of [['funding_round', 'Funding round: '], ['rto_policy', 'Office policy: '],
             ['type', 'Type: '], ['url', 'Website: ']]) {
             const item = screen.getByTestId(`company-detail-${key}`);
@@ -759,11 +760,40 @@ describe('CompanyDetails: header details, chips and score card (issue #619a)', (
         show(company(1, {ranking: 1, avg_score: 4.85, avg_scores: []}), reply(provenance(1, {fields: []})));
         await loaded();
         const above = screen.getByTestId('popup-details-grid').textContent as string;
-        for (const text of ['Seed', 'Remote', 'Company (for profit)', '4.85', 'Gives Ratings']) {
+        for (const text of ['Seed', 'Remote', '4.85', 'Gives Ratings']) {
             expect(above.split(text)).toHaveLength(2);
         }
+        expect(above).not.toContain('Company (for profit)');
+        expect(screen.queryByTestId('company-detail-type')).not.toBeInTheDocument();
         expect(screen.queryByText('Overall Score')).not.toBeInTheDocument();
         expect(screen.queryByText(/Vests/)).not.toBeInTheDocument();
+    });
+
+    test('the checked date is the reader\'s day, not the UTC one', async () => {
+        const format = jest.spyOn(Date.prototype, 'toLocaleDateString');
+        show(company(1, {evidence: {...summary, last_verified_at: '2026-12-31T02:00:00Z'}}),
+            reply(provenance(1, {summary: {...summary, last_verified_at: '2026-12-31T02:00:00Z'}})));
+        await loaded();
+        const shown = new Date('2026-12-31T02:00:00Z').toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'});
+        expect(screen.getByTestId('company-view-chips')).toHaveTextContent(`Checked ${shown}`);
+        expect(format.mock.calls.filter(([, options]) => options?.timeZone)).toEqual([]);
+        format.mockRestore();
+    });
+
+    describe('source limits', () => {
+        test.each([
+            ['Remote', 'Remote', {countries: ['US']}, 'Source covers US only'],
+            ['remote ', 'Remote', {countries: ['US', 'CA'], claimed_domain: 'x.example'}, 'Source covers US, CA only'],
+            ['Remote', 'Remote', {countries: 'US'}, 'Source covers US only'],
+            ['Remote', 'Remote', {role_families: ['eng']}, 'Source covers only part of the company'],
+            ['Remote', 'Remote', {countries: ['US'], role_families: ['eng']}, 'Source covers only part of the company'],
+            ['Remote', 'Remote', {claimed_domain: 'x.example'}, null],
+            ['Remote', 'Remote', null, null],
+            ['Hybrid', 'Remote', {countries: ['US']}, null],
+            ['Remote', undefined, {countries: ['US']}, null],
+        ])('%j against %j scoped %j reads %j', (value, shownValue, scope, words) => {
+            expect(sourceLimitWords(value, shownValue, scope)).toBe(words);
+        });
     });
 
     test('a company with a score but no rank shows no large figure or bar, and keeps the score line', async () => {

@@ -373,7 +373,7 @@ describe('OrganizationList', () => {
         });
 
         // Check that the popup is not visible initially
-        expect(screen.queryByText('Company (for profit)')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('popup-details-grid')).not.toBeInTheDocument();
 
         // Click on the first occurrence (table row) of the organization name
         fireEvent.click(screen.getAllByText('Organization 1')[0]);
@@ -383,7 +383,7 @@ describe('OrganizationList', () => {
 
         // Wait for the popup to appear
         await waitFor(() => {
-            expect(screen.getByText('Company (for profit)')).toBeInTheDocument();
+            expect(screen.getByTestId('popup-details-grid')).toBeInTheDocument();
         });
 
         // Back to results closes the view
@@ -392,7 +392,7 @@ describe('OrganizationList', () => {
 
         // Check that the view is closed
         await waitFor(() => {
-            expect(screen.queryByText('Company (for profit)')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('popup-details-grid')).not.toBeInTheDocument();
         });
     });
 
@@ -511,7 +511,7 @@ describe('OrganizationList', () => {
         fireEvent.click(screen.getAllByText('Organization 1')[0]);
 
         await waitFor(() => {
-            expect(screen.getByText('Company (for profit)')).toBeInTheDocument();
+            expect(screen.getByTestId('popup-details-grid')).toBeInTheDocument();
         });
         expect(screen.queryByTestId('suggest-company-modal')).not.toBeInTheDocument();
         expect(screen.getByTestId('company-view')).toBeInTheDocument();
@@ -3647,7 +3647,7 @@ describe('OrganizationList', () => {
                 org1.resolveResponse({json: () => Promise.resolve({id: 1, name: 'Organization 1', type: 'C', url: 'https://org1.example.com'})});
             });
             expect(screen.queryByTestId('company-view')).not.toBeInTheDocument();
-            expect(screen.queryByText('Company (for profit)')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('popup-details-grid')).not.toBeInTheDocument();
         });
 
         test('a failing slow details response is ignored once the user has left', async () => {

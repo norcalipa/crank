@@ -60,21 +60,26 @@ Measured in the same seeded app, on "Tern Analytics", signed out unless stated
 ## Company view components (issue #619a)
 
 `static/js/company/CompanyView.tsx` and `CompanyDetails.tsx`. DOM order is
-header, details and chips, score card, main column, evidence; from 46rem of
-*view* width the score card takes a 20rem column on the right.
+header, details and chips, score card, main column, evidence; from 43rem of
+*view* width the score card takes a 16rem column on the right (20rem from
+46rem), so it stays at the side beside a docked assistant. Up to 36rem the
+header controls come first and the name has its own row.
 
 | Piece | Class | Notes |
 | --- | --- | --- |
-| Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, Back to results, Assistant slot. On phones Back is first by CSS `order` and only as wide as its text; the heading stays first in the DOM because it takes focus |
+| Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, Back to results, Assistant slot. Up to 36rem of view width Back is first by CSS `order`, and on phones it is only as wide as its text; the heading stays first in the DOM because it takes focus. A name longer than `ACTION_NAME_MAX` is a 1.25rem heading at 28rem and below; a long joined name may break before an inner capital |
 | Back to results | `.company-view-back` | The same style as the Assistant entry |
-| Details row | `.company-view-details` | Funding round, office policy, type, website: a decorative icon, a hidden label, the value and its evidence badge. An item without a value is not rendered. Stacks at 28rem of view width |
+| Details row | `.company-view-details` | Funding round, office policy, type, website: a decorative icon, a hidden label, the value and its evidence badge. An item without a value is not rendered, and the type is said only when it is not for profit. Stacks at 28rem of view width |
 | Chips | `.company-view-chips` > `.crank-chips--wrap` | `EvidenceChips wrap`: all chips, wrapping, never "+N"; then "Checked <date>". No vesting chip (vesting has its own cell) |
 | Score card | `.popup-details-scores` | "Company score", "Rank N", `4.85 / 5`, the rankings bar, the preset, "Rated on N of M dimensions", per-dimension averages. Unranked: "Not ranked in this list", no figure and no bar |
 | Fact cells | `.company-view-cells` | A `dl`: 12px/600 label above the value |
+| Source notes | `.company-view-source-notes` | Under the fact cells, so they move neither the score card nor the actions: the sourced value where it differs from the shown one, or "Source covers US only" where the words match but the source is partial |
 | Signed out | `company-sign-in-cta` | One button, "Sign in to see your fit and open jobs". Fit, open jobs, their jump buttons and "suggest a value" are not rendered, and neither private endpoint is requested |
-| Loading | `CompanyDetailsSkeleton`, `.company-view-bone` | Shaped like details, chips and score card, so the card does not move; badges hold their width (`.company-view-badge-placeholder`) while evidence loads |
+| Loading | `CompanyDetailsSkeleton`, `.company-view-bone` | Shaped like details, chips and score card, with one score row per rated dimension, so the card stays put (within 4px at 1440, 1280 and 375 for the tested shapes). At 320px it can still move: 24px when a third chip takes a second line, about 10px when the company is opened by a link with no list row. `.company-view-badge-placeholder` reserves about the width of the longest badge while evidence loads, so a shorter badge lets what follows it move left |
 
-No fact is printed twice above "Data Freshness & Sources".
+Above "Data Freshness & Sources" a pending suggestion is said once, by its chip.
+A source note may repeat a shown value only when the source says the same words
+but does not certify the profile value.
 
 ## Shared row and chip components
 
@@ -88,7 +93,7 @@ correctly.
 | --- | --- | --- |
 | Row | `.organization-row` | `role="button"`, `tabindex="0"`, `aria-label="View company: <name>"`, `aria-describedby` points at a visually hidden summary that begins "Rank N." |
 | Rank | `.organization-rank` | Decorative; the rank is spoken through the summary and the ordered list |
-| Logo tile | `.organization-tile` | The company's first letter (no logo is stored): `#142235` fill, `#24364b` border, `#93c5fd` letter; the company view reuses it |
+| Logo tile | `.organization-tile` | The company's first letter (no logo is stored): `#142235` fill, a 45% `--bs-primary` border, `#93c5fd` letter; the company view reuses it |
 | Name | `.organization-name` | One line on wide rows (a fixed row height), clamped to 2 lines on a phone card; full name in `title` |
 | Meta line | `.organization-meta` | Funding round, office policy; "Rated on N of M" only when that row differs from the coverage most rows share, which is said once on the count line ("· most rated on N of M") |
 | Evidence cell | `.organization-evidence` | Chips, then `.organization-checked` ("Checked Nov 20, 2026"; a never-checked company has no caption, its chip says "? Never checked") |

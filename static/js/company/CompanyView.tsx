@@ -1,12 +1,18 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
-import CompanyDetails, {CompanyDetailsOrganization, CompanyDetailsSkeleton, CorrectionSource} from './CompanyDetails';
+import CompanyDetails, {
+    ACTION_NAME_MAX, CompanyDetailsOrganization, CompanyDetailsSkeleton, CorrectionSource,
+} from './CompanyDetails';
 
 export type CompanyViewStatus = 'loading' | 'ready' | 'not-found' | 'error';
 
 /** The letter on a company's tile: no logo is stored. */
 export const companyInitial = (name: string): string => (name.trim().charAt(0) || '?').toUpperCase();
+
+/** A long joined name ("PricewaterhouseCoopers") may break before an inner capital, not mid-word. */
+const breakableName = (name: string): React.ReactNode => name.split(/(?<=[a-z])(?=[A-Z])/)
+    .map((part, index) => <React.Fragment key={index}>{index > 0 && <wbr/>}{part}</React.Fragment>);
 
 export interface CompanyViewProps {
     organizationId: number;
@@ -15,6 +21,8 @@ export interface CompanyViewProps {
     organization: CompanyDetailsOrganization | null;
     // Heading while the record loads, when the list already knows the name.
     name?: string;
+    // The rated dimensions the list row promises; sizes the loading score card.
+    dimensions?: number;
     isAuthenticated?: boolean;
     // See CompanyDetails.
     signInUrlTemplate?: string;
@@ -41,6 +49,7 @@ const CompanyView: React.FC<CompanyViewProps> = ({
     status,
     organization,
     name,
+    dimensions,
     isAuthenticated = false,
     signInUrlTemplate = '',
     onBack,
@@ -58,15 +67,18 @@ const CompanyView: React.FC<CompanyViewProps> = ({
         headingRef.current?.focus({preventScroll: true});
     }, [organizationId]);
 
-    const heading = organization
-        ? organization.name
-        : (name ?? (status === 'not-found' ? 'Company not found' : (status === 'error' ? 'Company not loaded' : 'Loading company…')));
+    const companyName = organization?.name ?? name;
+    const heading = companyName !== undefined
+        ? breakableName(companyName)
+        : (status === 'not-found' ? 'Company not found' : (status === 'error' ? 'Company not loaded' : 'Loading…'));
 
     // Not found and load error are short: a compact block keeps the sentence,
     // Retry and Back to results together. Loading keeps the full width so the
     // view does not change width when the record arrives.
     const compact = status === 'not-found' || status === 'error';
-    const tileName = compact ? undefined : (organization?.name ?? name);
+    // While loading, the tile holds its place even before the name is known.
+    const tileName = compact ? undefined : (companyName ?? '');
+    const longName = !compact && (companyName?.length ?? 0) > ACTION_NAME_MAX;
 
     return (
         <section className={`company-view popup-details${compact ? ' company-view--compact' : ''}`} data-testid="company-view"
@@ -74,9 +86,10 @@ const CompanyView: React.FC<CompanyViewProps> = ({
             <div className="company-view-header">
                 <div className={`company-view-identity${tileName === undefined ? '' : ' company-view-identity--tile'}`}>
                     {tileName !== undefined && (
-                        <span className="organization-tile company-view-tile" aria-hidden="true">{companyInitial(tileName)}</span>
+                        <span className="organization-tile company-view-tile" aria-hidden="true">{tileName && companyInitial(tileName)}</span>
                     )}
-                    <h2 id="organization-details-title" ref={headingRef} tabIndex={-1}>{heading}</h2>
+                    <h2 id="organization-details-title" ref={headingRef} tabIndex={-1}
+                        className={longName ? 'company-view-name--long' : undefined}>{heading}</h2>
                 </div>
                 <button type="button" className="company-view-back" data-testid="company-back"
                         onClick={onBack}>
@@ -116,7 +129,7 @@ const CompanyView: React.FC<CompanyViewProps> = ({
                 <div className="card-body company-view-loading" data-testid="company-view-loading"
                      role="status" aria-busy="true">
                     <span className="visually-hidden">Loading company details…</span>
-                    <CompanyDetailsSkeleton/>
+                    <CompanyDetailsSkeleton dimensions={dimensions} unranked={name === undefined}/>
                 </div>
             )}
         </section>

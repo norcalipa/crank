@@ -820,7 +820,7 @@ body.app-nav-drawer-open {
     place-items: center;
     width: 2.5rem;
     height: 2.5rem;
-    border: 1px solid #24364b;
+    border: 1px solid color-mix(in srgb, var(--bs-primary) 45%, transparent);
     border-radius: 10px;
     background: #142235;
     color: #93c5fd;
@@ -3592,10 +3592,12 @@ body.assistant-open .app-content .table-responsive {
 }
 
 .popup-details-scores .table td {
-    padding: .375rem 0 0;
+    padding: .25rem 0 0;
     border: 0;
     color: inherit;
     background: transparent;
+    font-size: .875rem;
+    line-height: 1.3;
 }
 
 .popup-details-scores .table tr:last-child td {
@@ -3603,15 +3605,23 @@ body.assistant-open .app-content .table-responsive {
 }
 
 .popup-details-scores .table td:last-child {
+    font-weight: 600;
     text-align: right !important;
+}
+
+/* Score rows are not clickable: no hover light. */
+.popup-details-scores .table tbody tr:hover td {
+    background-color: transparent !important;
 }
 
 #job-search-chat [data-testid='empty-history'] .fa-circle-info {
     margin-inline: auto !important;
 }
 
+/* The names are quiet; the numbers are what is read. */
 .popup-details-scores .table td:first-child {
-    font-weight: 700;
+    color: var(--bs-secondary-color);
+    font-weight: 400;
 }
 
 /* issue #479 visual review round 5 */
@@ -5663,6 +5673,11 @@ span.priority-chip-button { cursor: default; }
     min-width: 0;
 }
 
+/* Without a tile (not found, load error) the title is level with Back. */
+.company-view-identity:not(.company-view-identity--tile) {
+    min-height: 44px;
+}
+
 .company-view-identity--tile {
     min-height: 3rem;
     padding-inline-start: 3.75rem;
@@ -5715,7 +5730,19 @@ span.priority-chip-button { cursor: default; }
     font-weight: 500;
 }
 
-.company-view-back:hover {
+/* Back and the Assistant entry beside it keep a 3:1 edge on the view. */
+.company-view .company-view-back,
+.company-view .company-view-header .assistant-launcher {
+    border-color: #64748b;
+}
+
+.company-view .company-view-back:focus-visible,
+.company-view .company-view-details a:focus-visible {
+    outline: 3px solid var(--bs-warning);
+    outline-offset: 2px;
+}
+
+.company-view .company-view-back:hover {
     border-color: var(--bs-primary);
     color: var(--bs-emphasis-color);
 }
@@ -5777,13 +5804,6 @@ span.priority-chip-button { cursor: default; }
     text-align: center;
 }
 
-/* The "Sourced value" note takes its own line under its item; the item is as
-   wide as the longer of the two lines, not both together. */
-.company-view-detail > [data-testid^='profile-differs-'] {
-    padding-inline-start: 1.5rem;
-    line-height: 1.3;
-}
-
 .company-view-chips {
     display: flex;
     flex-wrap: wrap;
@@ -5800,6 +5820,14 @@ span.priority-chip-button { cursor: default; }
     margin-bottom: 0;
 }
 
+/* A label that wraps does not push its value below its neighbour's. */
+.company-view-cells > div {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+}
+
 .company-view-cells dt {
     color: var(--bs-secondary-color);
     font-size: .75rem;
@@ -5810,6 +5838,7 @@ span.priority-chip-button { cursor: default; }
 
 .company-view-cells dd {
     margin: 0;
+    font-weight: 600;
     overflow-wrap: anywhere;
 }
 
@@ -5847,6 +5876,13 @@ span.priority-chip-button { cursor: default; }
 
 .company-view .company-view-evidence > .col-12 { padding-inline: 0; }
 
+/* The section rules span the gutter they are given: none here. The unit is
+   needed, calc() rejects a bare 0. */
+.company-view .company-view-evidence .row { --bs-gutter-x: 0rem; }
+
+/* The smaller badge stays centred in its evidence row. */
+.company-view .company-view-evidence .evidence-badge { vertical-align: 1px; }
+
 /* 1px, not 0: a visually hidden span has margin -1px and must stay inside. */
 .company-view .company-view-evidence .row > [class*='col-'] { padding-inline: 1px; }
 
@@ -5863,6 +5899,17 @@ span.priority-chip-button { cursor: default; }
     }
 }
 
+/* One badge style, the chips': filled, no outline. A dashed edge stays where it
+   marks a pending or conflicting fact. */
+.company-view .evidence-badge {
+    background: color-mix(in srgb, currentColor 16%, transparent);
+    font-size: .75rem;
+}
+
+.company-view .evidence-badge:not(.evidence-badge-pending, .evidence-badge-conflicted) {
+    border-color: transparent;
+}
+
 /* Loading shapes, the same height as what replaces them. */
 .company-view-bone,
 .company-view-badge-placeholder {
@@ -5872,13 +5919,32 @@ span.priority-chip-button { cursor: default; }
     background: rgba(148, 163, 184, .16);
 }
 
-.company-view-badge-placeholder { width: 4.5rem; height: 1.25rem; }
+.company-view-badge-placeholder { width: 5.9rem; height: 1.25rem; vertical-align: -.3125rem; }
 .company-view-bone--detail { width: 9rem; height: .875rem; }
 .company-view-bone--chips { width: 13rem; height: 1.25rem; }
 .company-view-bone--label { width: 8rem; height: 1rem; }
 .company-view-bone--score { width: 6rem; height: 2.25rem; border-radius: 8px; }
 .company-view-bone--bar { width: 100%; height: 6px; }
 .company-view-bone--button { width: 18rem; height: 44px; border-radius: 8px; }
+
+/* The loading score card is as tall as the loaded one: one score row for each
+   rated dimension the list row promises. */
+.company-view-skeleton .popup-details-scores {
+    align-content: start;
+    min-height: calc(11.725rem + (var(--company-dimensions, 1) - 1) * 1.3875rem);
+}
+
+/* A company with no list row has no rank, figure or bar. */
+.company-view-skeleton.company-view-skeleton--unranked .popup-details-scores {
+    min-height: 4.75rem;
+}
+
+/* The notes on sourced values, under the fact cells. */
+.company-view-source-notes {
+    display: grid;
+    gap: .25rem;
+    margin-top: .75rem;
+}
 
 @container company-view (min-width: 46rem) {
     .company-view .company-view-identity--tile {
@@ -5915,6 +5981,46 @@ span.priority-chip-button { cursor: default; }
         flex-direction: column;
         flex-wrap: nowrap;
         gap: .125rem;
+    }
+
+    /* The caption has its own line, kept free while loading, so a third chip
+       does not move the card. */
+    .company-view .company-view-chips {
+        align-content: flex-start;
+        min-height: 2.625rem;
+    }
+
+    .company-view .company-view-chips > .organization-checked {
+        flex: 1 0 100%;
+    }
+
+    /* A very long name is a smaller heading, so it does not fill the screen. */
+    .company-view .company-view-header h2.company-view-name--long {
+        font-size: 1.25rem;
+    }
+}
+
+/* Between a phone and a wide view the controls come first and the name has its
+   own row, as on a phone. */
+@container company-view (max-width: 36rem) {
+    .company-view:not(.company-view--compact) .company-view-identity {
+        order: 1;
+        flex-basis: 100%;
+    }
+}
+
+/* Beside a docked assistant there is still room for the score at the side, in a
+   narrower card. The header is its full height here, so the details leave a
+   little less under them: the score bar stays within 300px of the top. */
+@container company-view (min-width: 43rem) and (max-width: 45.99rem) {
+    .company-view .popup-details-grid {
+        grid-template-columns: minmax(0, 1fr) 16rem;
+        grid-template-areas: "meta meta" "main score";
+        column-gap: 1.5rem;
+    }
+
+    .company-view .company-view-meta {
+        padding-bottom: .875rem;
     }
 }
 
@@ -6103,6 +6209,10 @@ span.priority-chip-button { cursor: default; }
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: .5rem .75rem;
     max-width: 32rem;
+}
+
+.company-fit-figures .job-match-figure-label {
+    font-weight: 600;
 }
 
 .company-fit-figures .job-match-figure {

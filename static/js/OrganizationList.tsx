@@ -145,6 +145,8 @@ interface CompanyViewState {
     organization: Organization | null;
     // Name of the list row while the record loads, so the heading is not blank.
     name?: string;
+    // The row's rated dimensions, so the loading score card has its height.
+    dimensions?: number;
 }
 
 // Marks the history entry that opening a company added, so Back to results
@@ -1160,7 +1162,8 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
             this.setState({view: {id, status: 'ready', organization: row}});
             return true;
         }
-        this.setState({view: {id, status: 'loading', organization: null, name: row?.name}});
+        this.setState({view: {id, status: 'loading', organization: null, name: row?.name,
+            dimensions: row?.rating_dimensions_covered}});
         this.loadRecord(id, row, generation);
         return true;
     };
@@ -1451,6 +1454,7 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
                     status={view.status}
                     organization={view.organization as CompanyDetailsOrganization | null}
                     name={view.name}
+                    dimensions={view.dimensions}
                     presetName={currentPreset && shortPresetName(currentPreset.name)}
                     isAuthenticated={signedIn}
                     signInUrlTemplate={this.props.signInUrlTemplate}

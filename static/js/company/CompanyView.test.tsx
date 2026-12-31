@@ -121,7 +121,8 @@ describe('CompanyView', () => {
         
         expect(screen.getByText('Test Organization')).toBeInTheDocument();
         expect(screen.getByRole('link', {name: 'example.com'})).toBeInTheDocument();
-        expect(screen.getByText('Company (for profit)')).toBeInTheDocument();
+        // For profit is what nearly every company is, so it is not said.
+        expect(screen.queryByText('Company (for profit)')).not.toBeInTheDocument();
         expect(screen.getByText('Seed')).toBeInTheDocument();
         expect(screen.getByText('Remote')).toBeInTheDocument();
         expect(screen.getAllByText('Yes').length).toBe(2); // For gives_ratings and accelerated_vesting
@@ -1014,7 +1015,7 @@ describe('CompanyView states (issue #486)', () => {
     test('loading with no name yet says so, and makes no evidence request', () => {
         view({status: 'loading', organization: null});
 
-        expect(screen.getByRole('heading', {level: 2, name: 'Loading company…'})).toBeInTheDocument();
+        expect(screen.getByRole('heading', {level: 2, name: 'Loading…'})).toBeInTheDocument();
         expect(screen.getByTestId('company-view-loading')).toHaveTextContent('Loading company details');
         expect(screen.queryByTestId('popup-details-grid')).not.toBeInTheDocument();
         expect(global.fetch).not.toHaveBeenCalled();
@@ -1109,8 +1110,10 @@ describe('CompanyView states (issue #486)', () => {
         expect(tile()).toHaveTextContent('?');
         show({status: 'loading', organization: null, name: 'Loading Known'});
         expect(tile()).toHaveTextContent('L');
+        // Before the name is known the empty tile holds its place.
         show({status: 'loading', organization: null});
-        expect(tile()).toBeNull();
+        expect(tile()).toHaveTextContent('');
+        expect(tile()).toHaveAttribute('aria-hidden', 'true');
         show({status: 'not-found', organization: null, name: 'Gone'});
         expect(tile()).toBeNull();
         show({status: 'error', organization: null, name: 'Gone'});
@@ -1120,8 +1123,37 @@ describe('CompanyView states (issue #486)', () => {
     test('loading draws the shapes of the details, chips and score card', () => {
         view({status: 'loading', organization: null, name: 'Rank Five'});
         const loading = screen.getByTestId('company-view-loading');
-        expect(loading.querySelectorAll('.company-view-detail')).toHaveLength(4);
+        expect(loading.querySelectorAll('.company-view-detail')).toHaveLength(3);
         expect(loading.querySelector('.company-view-chips .company-view-bone')).toBeInTheDocument();
         expect(loading.querySelector('.popup-details-scores')).toBeInTheDocument();
+    });
+
+    const reserved = () => (document.querySelector('.company-view-skeleton') as HTMLElement)
+        .style.getPropertyValue('--company-dimensions');
+
+    test.each([[undefined, '1'], [0, '1'], [8, '8']])('loading with %s promised dimensions reserves %s score rows', (dimensions, rows) => {
+        view({status: 'loading', organization: null, name: 'Rank Five', dimensions});
+        expect(reserved()).toBe(rows);
+    });
+
+    test.each([[undefined, true], ['Rank Five', false]])('loading for a row named %j draws the unranked card: %s', (name, unranked) => {
+        view({status: 'loading', organization: null, name});
+        const skeleton = document.querySelector('.company-view-skeleton')!;
+        expect(skeleton.classList.contains('company-view-skeleton--unranked')).toBe(unranked);
+        expect(skeleton.querySelectorAll('.company-view-bone--score, .company-view-bone--bar')).toHaveLength(unranked ? 0 : 2);
+    });
+
+    test('a long joined name may break before an inner capital, and keeps its accessible text', () => {
+        view({organization: {...ranked, name: 'PricewaterhouseCoopers'}});
+        const heading = screen.getByRole('heading', {level: 2});
+        expect(heading.textContent).toBe('PricewaterhouseCoopers');
+        expect(heading.querySelectorAll('wbr')).toHaveLength(1);
+        expect(heading.querySelector('wbr')!.previousSibling!.textContent).toBe('Pricewaterhouse');
+        expect(heading).not.toHaveClass('company-view-name--long');
+    });
+
+    test.each([[40, false], [41, true]])('a name of %s characters is marked long: %s', (length, long) => {
+        view({organization: {...ranked, name: 'n'.repeat(length)}});
+        expect(screen.getByRole('heading', {level: 2}).classList.contains('company-view-name--long')).toBe(long);
     });
 });

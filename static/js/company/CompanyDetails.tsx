@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
     EvidenceStatusKey, EvidenceSummaryData, FUNDING_ROUND_LABELS, RTO_POLICY_LABELS, fieldKeyLabel, formatEvidenceDate,
+    partialScopeWords,
 } from '../labels';
 import EvidenceBadge from '../evidence/EvidenceBadge';
 import EvidenceChips from '../evidence/EvidenceChips';
@@ -120,12 +121,35 @@ const formatDate = (isoString: string | null): string => {
     });
 };
 
-/** Same shapes and heights as the loaded details, chips and score card, so nothing moves when they arrive. */
-export const CompanyDetailsSkeleton: React.FC = () => (
-    <div className="popup-details-grid company-view-skeleton" aria-hidden="true">
+/**
+ * Why a sourced value that reads like the shown one still does not certify it:
+ * it covers only part of the company. Null when the values differ or the fact
+ * is company-wide.
+ */
+export function sourceLimitWords(value: string, shownValue: string | undefined, scope: unknown): string | null {
+    if (value.trim().toLowerCase() !== shownValue?.trim().toLowerCase()) return null;
+    // Only a scope with something in it limits a source, so it is an object below.
+    const limits = scope as Record<string, unknown>;
+    if (!partialScopeWords(limits)) return null;
+    const countries = ([] as unknown[]).concat(limits.countries ?? []).filter(item => typeof item === 'string' && item !== '');
+    const countriesOnly = countries.length > 0
+        && partialScopeWords(limits) === `Location: ${countries.join(', ')}`;
+    return countriesOnly ? `Source covers ${countries.join(', ')} only` : 'Source covers only part of the company';
+}
+
+/**
+ * Same shapes and heights as the loaded details, chips and score card, so the
+ * card and the actions under it stay put when they arrive. `dimensions` is the
+ * number of rated dimensions the list row promises, one score row each. A
+ * company with no list row is `unranked`, and its card is much shorter.
+ */
+export const CompanyDetailsSkeleton: React.FC<{dimensions?: number; unranked?: boolean}> = ({dimensions = 1, unranked}) => (
+    <div className={`popup-details-grid company-view-skeleton${unranked ? ' company-view-skeleton--unranked' : ''}`}
+         aria-hidden="true"
+         style={{'--company-dimensions': Math.max(1, dimensions)} as React.CSSProperties}>
         <div className="company-view-meta">
             <ul className="company-view-details">
-                {[0, 1, 2, 3].map(index => (
+                {[0, 1, 2].map(index => (
                     <li className="company-view-detail" key={index}>
                         <span className="company-view-bone company-view-bone--detail"></span>
                     </li>
@@ -137,8 +161,12 @@ export const CompanyDetailsSkeleton: React.FC = () => (
         </div>
         <div className="popup-details-scores">
             <span className="company-view-bone company-view-bone--label"></span>
-            <span className="company-view-bone company-view-bone--score"></span>
-            <span className="company-view-bone company-view-bone--bar"></span>
+            {!unranked && (
+                <>
+                    <span className="company-view-bone company-view-bone--score"></span>
+                    <span className="company-view-bone company-view-bone--bar"></span>
+                </>
+            )}
             <span className="company-view-bone company-view-bone--label"></span>
         </div>
         <div className="popup-details-profile">
@@ -262,18 +290,32 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         const sameProfileValue = shownValue !== undefined && provenance.displayed_values?.[key] === shownValue;
         const agreeing = row?.agrees_with_displayed === true && sameProfileValue ? row : undefined;
         const status: EvidenceStatusKey = agreeing ? (agreeing.status || (agreeing.stale ? 'stale' : 'verified')) : 'profile';
-        const review = provenance.review_by_field?.[key] ?? null;
+        // A pending suggestion is said once, by its chip.
+        const review = provenance.review_by_field?.[key];
         return (
             <>
                 {' '}
                 <EvidenceBadge status={status} fieldLabel={label} lastVerifiedAt={agreeing?.last_verified_at}/>
-                {review && <>{' '}<EvidenceBadge status={review}/></>}
-                {row && !agreeing && (
-                    <span className="d-block small text-muted" data-testid={`profile-differs-${key}`}>
-                        Sourced value: “{clip(row.value)}” (see Field evidence)
-                    </span>
-                )}
+                {review && review !== 'pending' && <>{' '}<EvidenceBadge status={review}/></>}
             </>
+        );
+    };
+
+    // Where the sourced value and the shown one do not certify each other. The
+    // notes arrive with the evidence, so they sit under the fact cells, where
+    // they move neither the score card nor the actions.
+    const sourceNote = (
+        key: 'funding_round' | 'rto_policy' | 'accelerated_vesting', label: string, shownValue: string | undefined,
+    ) => {
+        const row = provenance?.fields?.find(item => item.field_key === key);
+        if (!row) return null;
+        const sameProfileValue = shownValue !== undefined && provenance!.displayed_values?.[key] === shownValue;
+        if (row.agrees_with_displayed === true && sameProfileValue) return null;
+        const limit = sourceLimitWords(row.value, shownValue, row.scope);
+        return (
+            <p className="company-score-note" data-testid={`profile-differs-${key}`}>
+                {label}: {limit ?? `Sourced value: “${clip(row.value)}”`} (see Field evidence)
+            </p>
         );
     };
 
@@ -284,8 +326,8 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     // Map organization type codes to display names
     const website = safeHttpUrl(organization.url);
 
+    // For profit is what nearly every company here is, so only the other type is said.
     const typeMap: Record<string, string> = {
-        'C': 'Company (for profit)',
         'N': 'Non-Profit Organization'
     };
 
@@ -322,6 +364,13 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     const fundingRound = fundingRoundMap[organization.funding_round];
     const rtoPolicy = rtoPolicyMap[organization.rto_policy];
     const type = organization.type ? typeMap[organization.type] : undefined;
+    const vesting = organization.accelerated_vesting === undefined
+        ? undefined : (organization.accelerated_vesting ? 'Yes' : 'No');
+    const sourceNotes = [
+        fundingRound && sourceNote('funding_round', 'Funding round', fundingRound),
+        rtoPolicy && sourceNote('rto_policy', 'Office policy', rtoPolicy),
+        vesting && sourceNote('accelerated_vesting', 'Accelerated vesting', vesting),
+    ];
 
     const scoreRows = displayScores.length > 0
         ? displayScores.map(score => ({name: score.type__name, value: score.avg_score}))
@@ -349,7 +398,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                                 <EvidenceChips wrap evidence={chipsEvidence}/>
                                 {chipsEvidence.last_verified_at && (
                                     <span className="organization-checked">
-                                        Checked {formatEvidenceDate(chipsEvidence.last_verified_at, false, 'UTC')}
+                                        Checked {formatEvidenceDate(chipsEvidence.last_verified_at)}
                                     </span>
                                 )}
                             </>
@@ -443,12 +492,12 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                         </div>
                     )}
                     <dl className="company-view-cells">
-                        {organization.accelerated_vesting !== undefined && (
+                        {vesting && (
                             <div data-testid="company-cell-accelerated_vesting">
                                 <dt>Accelerated Vesting</dt>
                                 <dd>
-                                    {organization.accelerated_vesting ? 'Yes' : 'No'}
-                                    {profileFieldBadges('accelerated_vesting', 'Accelerated Vesting', organization.accelerated_vesting ? 'Yes' : 'No')}
+                                    {vesting}
+                                    {profileFieldBadges('accelerated_vesting', 'Accelerated Vesting', vesting)}
                                 </dd>
                             </div>
                         )}
@@ -459,6 +508,9 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                             </div>
                         )}
                     </dl>
+                    {sourceNotes.some(Boolean) && (
+                        <div className="company-view-source-notes" data-testid="company-source-notes">{sourceNotes}</div>
+                    )}
                     {isAuthenticated && (
                         <>
                             <FitSection ref={fitHeadingRef} organizationId={organization.id} name={organization.name}
