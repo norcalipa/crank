@@ -506,3 +506,38 @@ alerts:
     threshold: 1
     operator: above
     recovery: "Inspect the source that lost all active listings and re-run a bounded crawl before re-seeding or re-enabling."
+# Alerts about the server and the app as a whole, for the self-hosted OpenObserve
+# (docs/runbook-openobserve.md). `ops/openobserve/sync.py apply` creates them and
+# `check` compares them. `sql` returns one value over the last `window`; the
+# alert fires when that value is `operator` the `threshold`.
+server_alerts:
+  - name: root-disk-low
+    sql: "SELECT min(root_free * 100.0 / NULLIF(root_used + root_free, 0)) FROM host_vitals"
+    window: 15 minutes
+    threshold: 8
+    operator: below
+    recovery: "Free space on the root disk; k3s starts evicting pods below 5% free."
+  - name: telemetry-volume-high
+    sql: "SELECT max(telemetry_used * 100.0 / NULLIF(telemetry_used + telemetry_free, 0)) FROM host_vitals"
+    window: 15 minutes
+    threshold: 70
+    operator: above
+    recovery: "Follow 'A full volume' in docs/runbook-openobserve.md: delete the largest stream; a shorter retention takes about an hour to act."
+  - name: vitals-silent
+    sql: "SELECT count(*) FROM host_vitals"
+    window: 15 minutes
+    threshold: 1
+    operator: below
+    recovery: "Read the vitals container's log: no readings means neither disk alert can fire. A full telemetry volume also stops them."
+  - name: crank-silent
+    sql: "SELECT count(*) FROM crank_app WHERE record_type = 'heartbeat'"
+    window: 15 minutes
+    threshold: 1
+    operator: below
+    recovery: "Check the web pods and /healthz/ready/, then that the crank-telemetry Secret exists."
+  - name: crank-errors
+    sql: "SELECT count(*) FROM crank_app WHERE record_type = 'error'"
+    window: 15 minutes
+    threshold: 5
+    operator: above
+    recovery: "Search crank_app for record_type = 'error' and read the exception type and frames."
