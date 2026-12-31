@@ -119,8 +119,7 @@ Measured like the budgets above, signed in with job and company matches.
 | --- | --- |
 | Job Search title | "Job Search", one line, 28px/700 at 1440, 1280, 375 and 320 |
 | First job title's text, 375x812, sheet closed | top at or above y=580 |
-| Match row height, desktop (1280 and up), assistant closed | at most **72px**, for a row whose title and company name fit on one line with up to two requirement chips that carry no date. A long name, a third chip or a stale chip (with its last-verified date) makes the row taller; nothing is cut |
-| Matches fully visible, 1440x900, assistant closed | at least **5** |
+| Match rows and matches in view, 1440x900 | With four saved priorities, stale facts included: rows at most **88px** and at least **5** matches visible at 1440x900 with the assistant closed, and at least **3** visible as the page loads. A title or company name long enough to wrap adds its own lines; nothing is cut (`e2e/django/job-search.spec.ts`) |
 | Match panel's left edge | the title's left edge, within 1px (assistant closed) |
 | "Remote" on a remote job or company card, requirement chips aside | printed once |
 | Top of the conversation, sheet open at 375px | at or above y=185 without "Back to results", y=229 with it (over the rankings) |
@@ -128,9 +127,13 @@ Measured like the budgets above, signed in with job and company matches.
 
 | Component | Rule |
 | --- | --- |
-| Match row (`.job-match-card`) | One compact bordered row per job or company (`#132131`, `#24364b` border): name and place or company facts, reasons and requirement chips, figures, then a 44px icon button for "Suggest a correction" (named and with a tooltip). It restacks on the panel's width (container `job-match`). The match panel fills the page's column, with no width cap |
+| Match row (`.job-match-card`) | One compact bordered row per job or company (`#132131`, `#24364b` border): the title or company name, a details line (a job's leads with its company), requirement chips, figures, then a 44px icon button for "Suggest a correction" (named and with a tooltip). It restacks on the panel's width (container `job-match`): one or two chips sit in an aligned column from 52rem, three or more take their own line, and from 42rem the figure labels are printed once above each list (each row keeps them for screen readers). A job title that opens a new tab carries a ↗. The match panel fills the page's column, with no width cap |
+| Requirement chips | The decided value where it speaks for itself ("Salary $185,000+" in the listing's or the reader's currency, "Remote", "Series D"), with the priority's name in the accessible name. A row with chips prints no reason badges. A company row leaves out an unanswered priority it is never checked for (the line above the list names them) |
+| Priority chips on Job Search | The value alone where it speaks for itself, the name kept for screen readers and in the tooltip. From 768px title, chips and buttons wrap as one flow; below 576px the chips are one line that scrolls sideways |
+| Figures with nothing saved | No "Requirement coverage" and no "Priorities met" |
+| Row link targets | The hit area is a layer over the link, not padding. On touch every row link has 44px; with a mouse a job row's title and company areas meet between the two lines (32px and more) |
 | Shared figures | A figure that is identical on every row of a list of two or more is said once beside that list's heading (`Every listing: …`, `Every company: …`), compared on the stored value, not the rounded text. A figure that differs on any row stays on all of them |
-| "Remote" | Said once (`placeLine`); a match reason that repeats a word on the place or details line is left out (`unrepeatedReasons`); a work-mode reason that does not repeat one is shown inside its chip ("Work mode: Remote") |
+| "Remote" | Said once outside the chips (`placeLine`); a match reason that repeats a word on the place or details line is left out (`unrepeatedReasons`) |
 | Company names | Open CRank's company page (`/?company=<id>`), as on the rankings, on job and company rows. The company's own site is a separate "Website" link (`safeHttpUrl`). Job titles open the posting |
 | Header | Wide: priorities title, chips and buttons share a line, and so do the timestamp and "What these labels mean". Below 576px the subtitle is hidden (Help says messages are saved to the account and private), Reset priorities moves into the editor, and the match panel draws no box of its own |
 | One action | Signed out, the page's own sign-in button is the only one (the match panel and the docked assistant add none). With no matches, "Edit your priorities" is the button and the assistant is a link |

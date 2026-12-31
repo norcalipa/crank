@@ -38,7 +38,7 @@ async function menuToDrawerAndBack(page: Page): Promise<void> {
 
 for (const width of [375, 320]) {
     test.describe(`Job Search and the phone sheet at ${width}px`, () => {
-        test.use({viewport: {width, height: width === 320 ? 640 : 812}});
+        test.use({viewport: {width, height: width === 320 ? 640 : 812}, hasTouch: true, isMobile: true});
 
         test('one-line title, one "Remote" per job row, and the Assistant pill clear of the edge', async ({page}) => {
             await login(page);
@@ -54,15 +54,22 @@ for (const width of [375, 320]) {
             await expect(row.locator('.badge', {hasText: 'Remote'})).toHaveCount(0);
             const name = row.locator('.job-match-title');
             await expect(name).toHaveCSS('color', 'rgb(147, 197, 253)');
-            // A 44px target whose words, wrapped or not, stay clear of the employer.
-            const geometry = await name.evaluate((link) => {
-                const words = document.createRange();
-                words.selectNodeContents(link);
-                return {target: link.getBoundingClientRect().height, words: words.getBoundingClientRect().bottom,
-                    employer: link.nextElementSibling!.getBoundingClientRect().top};
-            });
-            expect(geometry.target).toBeGreaterThanOrEqual(44);
-            expect(geometry.words).toBeLessThanOrEqual(geometry.employer);
+            // Title and company each take a press over 44px, one above the other. The area is a layer
+            // over the link, so it is measured by what a press at each point would reach.
+            const tapHeight = (link: Element) => {
+                link.scrollIntoView({block: 'center', behavior: 'instant'});
+                const box = link.getBoundingClientRect();
+                const x = box.left + 8;
+                const reaches = (y: number) => link.contains(document.elementFromPoint(x, y));
+                let top = box.top + box.height / 2;
+                let bottom = top;
+                while (reaches(top - 1)) top -= 1;
+                while (reaches(bottom + 1)) bottom += 1;
+                return Math.round(bottom - top + 1);
+            };
+            expect(await name.evaluate(tapHeight)).toBeGreaterThanOrEqual(44);
+            expect(await row.locator('.job-match-company').evaluate(tapHeight)).toBeGreaterThanOrEqual(44);
+            await page.evaluate(() => window.scrollTo(0, 0));
             const pill = (await page.locator('.app-mobile-topbar [data-testid="assistant-launcher"], .app-mobile-topbar [data-testid="assistant-restore"]').boundingBox())!;
             expect(width - (pill.x + pill.width)).toBeGreaterThanOrEqual(11.5);
             await expectNoHorizontalOverflow(page);
@@ -103,3 +110,55 @@ for (const width of [375, 320]) {
         });
     });
 }
+
+// The row budget in docs/design-system.md, in its hardest ordinary case: four
+// saved priorities, most of them resting on stale evidence. The page is real;
+// only the two answers that decide what a row holds are fixed here.
+test('with four saved priorities and stale facts, rows stay compact and matches stay in view', async ({page}) => {
+    const stale = {state: 'stale', last_verified_at: '2025-11-06T12:00:00Z', source_domain: 'careers.example.test'};
+    const requirements = [
+        {path: 'compensation.minimum_salary', status: 'match', observed: 210000},
+        {path: 'work_location.modes', status: 'match', observed: 'remote', evidence_status: stale},
+        {path: 'work_location.countries', status: 'match', observed: 'united states', evidence_status: stale},
+        {path: 'funding_stage', status: 'match', observed: 'd', evidence_status: stale},
+    ];
+    const jobs = Array.from({length: 8}, (_, i) => ({
+        listing_id: 9000 + i, title: 'Staff Software Engineer, Machine Learning Infrastructure',
+        employer_name: 'Levelpath', organization_id: null, organization_name: 'Levelpath',
+        canonical_url: 'https://jobs.example.test/role', location_text: 'San Francisco, CA; Remote (United States)',
+        is_remote: true, score: 80 - i, fit_score: 80 - i, company_score: 4, coverage: 1, currency: 'USD',
+        reasons: [], requirements,
+    }));
+    await page.setViewportSize({width: 1440, height: 900});
+    await login(page);
+    await page.route('**/api/job-matches/ranked/**', (route) => route.fulfill({
+        json: {job_matches: jobs, organization_matches: []},
+    }));
+    const chip = (path: string, label: string, display: string) => ({path, label, display, hard: false, supported: true});
+    await page.route('**/api/agent/preferences/', (route) => route.fulfill({json: {
+        exists: true, revision: 1, schema_version: 3, preferences: {compensation: {currency: 'USD'}},
+        fields: [], unsupported_criteria: [], chips: [
+            chip('compensation.minimum_salary', 'Minimum base salary', '150000'),
+            chip('work_location.modes', 'Work arrangement', 'remote'),
+            chip('work_location.countries', 'Work countries', 'United States'),
+            chip('funding_stage', 'Funding stages', 'Series D, Series E'),
+        ],
+    }}));
+    await page.goto('/chat/');
+    const rows = page.getByTestId('ranked-job-matches').locator('.job-match-card');
+    await expect(rows).toHaveCount(jobs.length);
+    await expect(page.getByTestId('priority-chip')).toHaveCount(4);
+    await expect(rows.first()).toContainText('last verified Nov 6, 2025');
+    const inView = () => rows.evaluateAll((cards) => cards.filter((card) => {
+        const box = card.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= window.innerHeight;
+    }).length);
+    // As the page loads, with the assistant beside it.
+    await expect(panel(page)).toBeVisible();
+    await expect.poll(inView).toBeGreaterThanOrEqual(3);
+    await panel(page).getByTestId('assistant-close').click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect.poll(inView).toBeGreaterThanOrEqual(5);
+    const heights = await rows.evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().height));
+    expect(Math.max(...heights)).toBeLessThanOrEqual(88);
+});

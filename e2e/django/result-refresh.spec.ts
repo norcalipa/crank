@@ -317,9 +317,14 @@ test.describe('Updated results available (stored results)', () => {
             await expect(notice).toHaveCount(0);
             // The notice and the stale box both leave. On a phone they can be taller than what is left
             // to scroll above the row: the page then stops at its top and the row moves up by the rest.
+            // However far it moves, the row being read stays clear of the sticky top bar.
             await expect.poll(async () => {
-                const moved = (await rowTop(page, reading.id))! - reading.top;
-                return Math.abs(moved) <= 2 || (moved < 0 && await page.evaluate(() => window.scrollY) === 0);
+                const top = (await rowTop(page, reading.id))!;
+                const moved = top - reading.top;
+                const barBottom = await page.evaluate(() => Math.max(0,
+                    document.querySelector('.app-mobile-topbar')?.getBoundingClientRect().bottom ?? 0));
+                return top >= barBottom
+                    && (Math.abs(moved) <= 2 || (moved < 0 && await page.evaluate(() => window.scrollY) === 0));
             }).toBe(true);
         });
     }

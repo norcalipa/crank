@@ -37,7 +37,10 @@ function orgCard(page: Page, name: string) {
 async function figureRows(page: Page) {
     return page.locator('#job-match-panel .job-match-card').evaluateAll((cards) => cards.map((card) => {
         const box = (el: Element) => { const r = el.getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom}; };
-        const labels = Array.from(card.querySelectorAll('.job-match-figure-label')).map(box);
+        // Only drawn labels have geometry: from 42rem they are printed once above the list
+        // and each row's own are clipped for screen readers.
+        const labels = Array.from(card.querySelectorAll('.job-match-figure-label')).map(box)
+            .filter((label) => label.r - label.l > 2);
         const values = Array.from(card.querySelectorAll('.job-match-figure-value')).map(box);
         const style = getComputedStyle(card);
         const inner = box(card);
@@ -70,7 +73,7 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
             const jobChip = page.getByTestId('ranked-job-matches').getByTestId('requirement-work_location.modes').first();
             await expect(jobChip).toHaveAttribute('data-status', 'match');
             await expect(jobChip).toHaveAttribute('data-evidence-state', 'sourced');
-            await expect(jobChip).toContainText('Work mode · Sourced, not confirmed');
+            await expect(jobChip).toContainText('Remote · Sourced, not confirmed');
             await expect(jobChip).toHaveClass(/job-match-chip--unverified/);
             await expect(jobChip.locator('.evidence-badge-verified')).toHaveCount(0);
 
@@ -79,10 +82,10 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
             const betaChip = orgCard(page, 'E2E Beta Labs').getByTestId('requirement-work_location.modes');
             await expect(betaChip).toHaveAttribute('data-status', 'match');
             await expect(betaChip).toHaveAttribute('data-evidence-state', 'stale');
-            await expect(betaChip).toContainText(/Work mode · ! Stale \(last verified [A-Z][a-z]{2} \d{1,2}, \d{4}\)/);
+            await expect(betaChip).toContainText(/Remote · ! Stale \(last verified [A-Z][a-z]{2} \d{1,2}, \d{4}\)/);
             await expect(betaChip).toHaveClass(/job-match-chip--unverified/);
             await expect(betaChip.locator('.evidence-badge-verified')).toHaveCount(0);
-            await expect(betaChip).toHaveAttribute('aria-label', /^Work mode: match, Stale, last verified /);
+            await expect(betaChip).toHaveAttribute('aria-label', /^Work mode: Remote: match, Stale, last verified /);
 
             // Gamma has no fact at all: a plain unknown chip.
             const gammaChip = orgCard(page, 'E2E Gamma Works').getByTestId('requirement-work_location.modes');
@@ -105,7 +108,7 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
             // The separator stays with the label, so it never starts a line.
             const separator = betaChip.locator('.job-match-chip-sep');
             await expect(separator).toBeVisible();
-            expect(await separator.evaluate((sep) => sep.parentElement!.textContent)).toContain('Work mode ·');
+            expect(await separator.evaluate((sep) => sep.parentElement!.textContent)).toContain('Remote ·');
 
             // The terms on the cards are defined on this page too.
             const legend = page.getByTestId('job-match-legend');
@@ -114,8 +117,8 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
                 await expect(legend).toContainText(term);
             }
             await expectNoHorizontalOverflow(page);
-            await expect(panel.locator('.job-match-figure-label').first()).toHaveText('Average rating');
-            await expect(panel.locator('.job-match-figure-label').nth(2)).toHaveText('Requirement coverage');
+            await expect(panel.locator('.job-match-figure-label > .visually-hidden').first()).toHaveText('Average rating');
+            await expect(panel.locator('.job-match-figure-label > .visually-hidden').nth(2)).toHaveText('Requirement coverage');
             await expect(page.getByTestId('evidence-changed-notice')).toHaveCount(0);
             await expectNoHorizontalOverflow(page);
         });

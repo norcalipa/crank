@@ -412,11 +412,11 @@ test.describe('ranked organizations follow the priorities met (issue #584)', () 
         await expect(page.getByTestId('org-8-company-score')).toHaveText('4.6 / 5');
         await expect(page.getByTestId('org-9-company-score')).toHaveText('3.2 / 5');
         await expect(orgs.locator('.job-match-figure-label', {hasText: 'Average rating'})).toHaveCount(3);
-        await expect(orgs.locator('.job-match-card').first().locator('.job-match-figure-label')).toHaveText(
+        await expect(orgs.locator('.job-match-card').first().locator('.job-match-figure-label > .visually-hidden')).toHaveText(
             ['Priorities met', 'Average rating']);
         // Coverage is the same on all three rows, so the list says it once (issue #619).
         await expect(page.getByTestId('shared-org-figures')).toHaveText('Every company: Requirement coverage 100%');
-        await expect(page.getByTestId('ranked-job-matches').locator('.job-match-card').first().locator('.job-match-figure-label')).toHaveText(
+        await expect(page.getByTestId('ranked-job-matches').locator('.job-match-card').first().locator('.job-match-figure-label > .visually-hidden')).toHaveText(
             ['Average rating', 'Fit', 'Requirement coverage']);
         await expect(page.getByTestId('ranked-org-order-note')).toContainText(
             'Most priorities met first, then the higher average rating. Checked for each job, not counted: Minimum salary.');

@@ -373,6 +373,27 @@ class CommittedGenerationReadGateTests(TestCase):
             outcome.generation,
         )
 
+    def test_ranked_salary_currency_is_the_listings_own_or_else_the_readers(self):
+        self.pref.preferences = {
+            "work_location": {"modes": ["remote"]}, "compensation": {"currency": "eur"},
+        }
+        self.pref.save()
+        self.client.force_login(self.owner)
+
+        def currencies():
+            payload = self.client.get("/api/job-matches/ranked/").json()
+            return [match["currency"] for match in payload["job_matches"]]
+
+        # The listing states none, so its amounts were matched as the reader's.
+        self.assertEqual(currencies(), ["EUR"])
+        JobListing.all_objects.filter(pk=self.listing.pk).update(compensation_currency="CAD")
+        self.assertEqual(currencies(), ["CAD"])
+
+    def test_ranked_salary_currency_is_usd_when_the_reader_names_none(self):
+        self.client.force_login(self.owner)
+        payload = self.client.get("/api/job-matches/ranked/").json()
+        self.assertEqual([match["currency"] for match in payload["job_matches"]], ["USD"])
+
     def test_dismissed_row_is_hidden_from_committed_reads(self):
         from crank.services.match_recompute import recompute_user
 

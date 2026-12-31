@@ -330,8 +330,11 @@ describe('JobMatchPanel', () => {
                     {...sampleJobMatch, listing_id: 43, location_text: '', is_remote: false, reasons: ['Remote']}],
                 rankedOrgs: [{...sampleOrgMatch, reasons: ['Remote']}] });
             expect(screen.queryByTestId('job-reasons-42')).not.toBeInTheDocument();
-            expect(screen.getByTestId('ranked-job-42').querySelector('small')).toHaveTextContent(/^Remote$/);
-            expect(screen.getByTestId('ranked-job-43').querySelector('small')).toBeNull();
+            // The details line leads with the company; with no place it holds nothing else.
+            expect(screen.getByTestId('ranked-job-42').querySelector('small')?.textContent)
+                .toBe(`${sampleJobMatch.employer_name} · Remote`);
+            expect(screen.getByTestId('ranked-job-43').querySelector('small')?.textContent)
+                .toBe(sampleJobMatch.employer_name);
             expect(screen.getByTestId('job-reasons-43')).toHaveTextContent('Remote');
             expect(screen.queryByTestId('org-reasons-7')).not.toBeInTheDocument();
         });
@@ -373,10 +376,10 @@ describe('JobMatchPanel', () => {
             await renderPanel('ok', { count: 1, rankedJobs: [sampleJobMatch], rankedOrgs: [sampleOrgMatch] });
             const org = screen.getByTestId('ranked-org-7');
             const label = within(org).getByText(MATCH_TERMS.prioritiesMet.label);
-            expect(label).toHaveAttribute('title', MATCH_TERMS.prioritiesMet.meaning);
+            expect(label.closest('.job-match-figure-label')).toHaveAttribute('title', MATCH_TERMS.prioritiesMet.meaning);
             expect(within(org).queryByText(MATCH_TERMS.fit.label)).toBeNull();
             expect(org).not.toHaveTextContent('/ 100');
-            expect(within(screen.getByTestId('ranked-job-42')).getByText(MATCH_TERMS.fit.label)).toBeInTheDocument();
+            expect(within(screen.getByTestId('ranked-job-42')).getByText(MATCH_TERMS.fit.label, {selector: '.visually-hidden'})).toBeInTheDocument();
         });
 
         test('companies keep the server order, with the tie shown by the rating beside the figure', async () => {
@@ -403,12 +406,14 @@ describe('JobMatchPanel', () => {
             await renderPanel('ok', { count: 1, rankedJobs: [sampleJobMatch], rankedOrgs: [sampleOrgMatch] });
             const org = screen.getByTestId('ranked-org-7');
             const label = within(org).getByText(MATCH_TERMS.averageRating.label);
-            expect(label).toHaveAttribute('title', MATCH_TERMS.averageRating.meaning);
-            const labels = (row: HTMLElement) => Array.from(row.querySelectorAll('.job-match-figure-label')).map((el) => el.textContent);
+            expect(label.closest('.job-match-figure-label')).toHaveAttribute('title', MATCH_TERMS.averageRating.meaning);
+            // The full term is what assistive technology reads; the short one is what is drawn.
+            const labels = (row: HTMLElement) => Array.from(row.querySelectorAll('.job-match-figure-label > .visually-hidden')).map((el) => el.textContent);
             expect(labels(org)).toEqual(['Priorities met', 'Average rating', 'Requirement coverage']);
             const job = screen.getByTestId('ranked-job-42');
             expect(labels(job)).toEqual(['Average rating', 'Fit', 'Requirement coverage']);
-            expect(within(job).getByText(MATCH_TERMS.averageRating.label)).toHaveAttribute('title', MATCH_TERMS.averageRating.meaning);
+            expect(within(job).getByText(MATCH_TERMS.averageRating.label).closest('.job-match-figure-label'))
+                .toHaveAttribute('title', MATCH_TERMS.averageRating.meaning);
             expect(screen.queryByText(/Company score/)).toBeNull();
         });
 
@@ -3262,7 +3267,7 @@ describe('compact match rows (issue #619)', () => {
         expect(correction).toHaveAttribute('title', 'Suggest a correction');
     });
 
-    test('the work-mode reason moves into its chip; other reasons and several chips stay', async () => {
+    test('on a row with chips the chips carry the reasons, and no badge repeats them', async () => {
         const requirements = [
             {path: 'work_location.modes', status: 'match', observed: 'remote', source_kind: 'profile', evidence_status: {state: 'profile', last_verified_at: null, source_domain: null}},
             {path: 'industry', status: 'mismatch', observed: 'software'},
@@ -3270,10 +3275,10 @@ describe('compact match rows (issue #619)', () => {
         ];
         await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {rto_policy: 'H', reasons: ['Remote', 'Public company'], requirements})]});
         const row = screen.getByTestId('ranked-org-7');
-        expect(within(row).getByTestId('requirement-work_location.modes')).toHaveTextContent('✓ Work mode: Remote · • Profile data');
+        expect(within(row).getByTestId('requirement-work_location.modes')).toHaveTextContent('✓ Remote · • Profile data');
         expect(within(row).getByTestId('requirement-work_location.modes')).toHaveAccessibleName('Work mode: Remote: match, Profile data');
-        expect(within(row).getByTestId('org-reasons-7')).toHaveTextContent('Public company');
-        expect(within(row).getByTestId('org-reasons-7')).not.toHaveTextContent('Remote');
+        expect(within(row).queryByTestId('org-reasons-7')).not.toBeInTheDocument();
+        expect(row.querySelector('.badge')).toBeNull();
         expect(within(row).getAllByRole('listitem').filter((item) => item.hasAttribute('data-status'))).toHaveLength(3);
     });
 
@@ -3287,6 +3292,98 @@ describe('compact match rows (issue #619)', () => {
         await renderPanel('no_preferences', {statusOverrides: {actions: ['edit_priorities', 'chat']}});
         expect(screen.getByTestId('action-chat')).toHaveClass('btn-outline-primary', 'job-match-focus-assistant');
         closeAssistant();
+    });
+
+    // [path, status, observed, the chip's visible words, its accessible name]
+    test.each([
+        ['compensation.minimum_salary', 'match', 185000, 'Salary $185,000+', 'Minimum salary: $185,000+: match'],
+        ['compensation.minimum_salary', 'mismatch', 90000, 'Minimum salary', 'Minimum salary: mismatch'],
+        ['compensation.minimum_salary', 'mismatch', 'EUR', 'Minimum salary', 'Minimum salary: mismatch'],
+        ['compensation.minimum_salary', 'match', 'a lot', 'Minimum salary', 'Minimum salary: match'],
+        ['compensation.equity_minimum_percent', 'match', 0.5, 'Equity: 0.5%+', 'Equity: 0.5%+: match'],
+        ['compensation.equity_minimum_percent', 'mismatch', 0.1, 'Equity: 0.1%', 'Equity: 0.1%: mismatch'],
+        ['compensation.require_public_company', 'match', 'P', 'Public company', 'Public company: match'],
+        ['work_location.modes', 'match', 'in-office', 'In-office', 'Work mode: In-office: match'],
+        ['work_location.modes', 'mismatch', 'hybrid', 'Work mode: Hybrid', 'Work mode: Hybrid: mismatch'],
+        ['work_location.modes', 'match', 'anywhere', 'Work mode', 'Work mode: match'],
+        ['work_location.modes', 'unknown', 'remote', 'Work mode', 'Work mode: unknown'],
+        ['work_location.countries', 'match', 'united states', 'United States', 'Country: United States: match'],
+        ['work_location.countries', 'match', 'us', 'US', 'Country: US: match'],
+        ['work_location.countries', 'mismatch', 'Sydney, Australia', 'Country', 'Country: mismatch'],
+        ['geography.regions', 'match', 'new york', 'New York', 'Region: New York: match'],
+        ['geography.remote_friendly', 'match', true, 'Remote-friendly', 'Remote-friendly: match'],
+        ['funding_stage', 'match', 'd', 'Series D', 'Funding stage: Series D: match'],
+        ['funding_stage', 'mismatch', 'series b', 'Funding stage: Series B', 'Funding stage: Series B: mismatch'],
+        ['industry', 'match', 'fintech', 'Industry: fintech', 'Industry: fintech: match'],
+        ['industry', 'mismatch', 'retail', 'Industry', 'Industry: mismatch'],
+        ['culture', 'match', 'work life balance', 'Culture: work life balance', 'Culture: work life balance: match'],
+        ['culture', 'match', '', 'Culture', 'Culture: match'],
+    ])('a %s chip (%s %p) says what was decided and keeps its full name', async (path, status, observed, shown, spoken) => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1, {currency: 'USD', requirements: [{path, status, observed}]})]});
+        const chip = screen.getByTestId(`requirement-${path}`);
+        expect(chip.textContent?.replace(/^. /, '')).toBe(shown);
+        expect(chip).toHaveAccessibleName(spoken);
+    });
+
+    test.each([['EUR', 'Salary EUR 185,000+'], [undefined, 'Salary 185,000+']])(
+        'a salary chip is in the currency the server names (%p), and guesses none', async (currency, shown) => {
+            await renderPanel('ok', {count: 1, rankedJobs: [job(1, {
+                currency, requirements: [{path: 'compensation.minimum_salary', status: 'match', observed: 185000}],
+            })]});
+            expect(screen.getByTestId('requirement-compensation.minimum_salary')).toHaveTextContent(shown);
+        });
+
+    test('a company row leaves out the unanswered priorities it is never checked for, and keeps any that was decided', async () => {
+        const requirements = [
+            {path: 'compensation.minimum_salary', status: 'unknown', observed: null, counted: false},
+            {path: 'industry', status: 'match', observed: 'fintech', counted: false},
+            {path: 'funding_stage', status: 'unknown', observed: null, counted: true},
+        ];
+        await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {requirements})]});
+        const row = screen.getByTestId('ranked-org-7');
+        expect(within(row).queryByTestId('requirement-compensation.minimum_salary')).not.toBeInTheDocument();
+        expect(within(row).getByTestId('requirement-industry')).toBeInTheDocument();
+        expect(within(row).getByTestId('requirement-funding_stage')).toBeInTheDocument();
+        expect(screen.getByTestId('ranked-org-order-note')).toHaveTextContent('not counted: Minimum salary and Industry.');
+    });
+
+    test('a company row whose chips are all left out prints no empty cell', async () => {
+        const requirements = [{path: 'industry', status: 'unknown', observed: null, counted: false}];
+        await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {requirements})]});
+        expect(screen.getByTestId('ranked-org-7').querySelector('.job-match-extras')).toBeNull();
+    });
+
+    test('with nothing saved, rows print neither coverage nor priorities met', async () => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1, {requirements: []})], rankedOrgs: [org(7, {requirements: []})]});
+        expect(screen.getByTestId('job-1-company-score')).toBeInTheDocument();
+        expect(screen.queryByTestId('job-1-coverage')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('org-7-coverage')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('org-7-priorities-met')).not.toBeInTheDocument();
+        expect(screen.getByTestId('org-7-company-score')).toBeInTheDocument();
+    });
+
+    test('each list prints its figure labels once, hidden from assistive technology, without the shared ones', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1, {fit_score: 80}), job(2, {fit_score: 62})]});
+        const columns = screen.getByTestId('ranked-job-matches').querySelector('.job-match-columns') as HTMLElement;
+        expect(columns).toHaveAttribute('aria-hidden', 'true');
+        expect(Array.from(columns.querySelectorAll('.job-match-figure')).map((el) => el.textContent)).toEqual(['Fit']);
+        const label = screen.getByTestId('ranked-job-1').querySelector('.job-match-figure-label') as HTMLElement;
+        expect(label.querySelector('.job-match-figure-short')).toHaveAttribute('aria-hidden', 'true');
+        expect(label.querySelector('.visually-hidden')).toHaveTextContent('Fit');
+    });
+
+    test('a job title that opens a new tab is marked, and one with no link is not', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1), job(2, {canonical_url: ''})]});
+        const mark = screen.getByTestId('ranked-job-1').querySelector('.job-match-title-out');
+        expect(mark).toHaveAttribute('aria-hidden', 'true');
+        expect(screen.getByTestId('ranked-job-2').querySelector('.job-match-title-out')).toBeNull();
+    });
+
+    test('a figure some rows do not carry is not called shared', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1), job(2, {requirements: []})]});
+        expect(screen.getByTestId('job-1-coverage')).toBeInTheDocument();
+        expect(screen.queryByTestId('job-2-coverage')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Every listing:.*Requirement coverage/)).not.toBeInTheDocument();
     });
 
     test('a mode reason with no chip that judges it stays a badge', async () => {

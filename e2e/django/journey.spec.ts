@@ -96,7 +96,7 @@ test.describe.serial('priorities → companies → evidence → jobs journey', (
         // The seeded preference's remote reason repeats the place line, so
         // "Remote" is printed there and not again as a reason (issue #619).
         const seeded = ranked.locator('.job-match-card').filter({hasText: 'E2E Seed Software Engineer'});
-        await expect(seeded.locator('small').first()).toHaveText('Remote');
+        await expect(seeded.locator('small').first()).toHaveText('E2E Alpha Corp · Remote');
         await expect(seeded.getByTestId(/job-reasons-\d+/)).toHaveCount(0);
         // Three separately labelled figures (AC-10): company score (/5),
         // fit (/100), and coverage (%).

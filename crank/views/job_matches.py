@@ -24,6 +24,7 @@ from crank.agents.jobs.matching import (
     reasons_from_requirements,
 )
 from crank.empty_state import NO_MATCHES, derive_state
+from crank.models.job import JobListing
 from crank.models.job_match import JobMatch, MatchResultState
 from crank.models.preference import UserPreference
 from crank.services import company_evidence, match_recompute, match_results, monitoring
@@ -37,6 +38,21 @@ from crank.services.preferences import unsupported_criteria
 
 _DEFAULT_PAGE_SIZE = 20
 _MAX_PAGE_SIZE = 100
+
+
+def _salary_currencies(user, listing_ids):
+    """``{listing id: currency}`` for the salary amounts in a ranked answer.
+
+    A listing's own currency is what its amount is in, whatever the reader has
+    saved since a stored result was computed. A listing that states none was
+    matched in the reader's currency, so that is shown (issue #619).
+    """
+    if not listing_ids:
+        return {}
+    preference = UserPreference.objects.filter(user=user).first()
+    own = (preference.preferences.get("compensation") or {}).get("currency") if preference else None
+    stated = JobListing.all_objects.filter(pk__in=listing_ids).values_list("pk", "compensation_currency")
+    return {pk: (currency or own or "USD").upper() for pk, currency in stated}
 
 
 def _organization_payload(organization):
@@ -571,6 +587,7 @@ def job_match_ranked(request):
 
     job_results = match_jobs(request.user, limit=limit)
     org_results = match_organizations(request.user, limit=limit)
+    currencies = _salary_currencies(request.user, [r.listing_id for r in job_results])
     # Read-time evidence status for every requirement, one bulk query (#473).
     annotated = company_evidence.annotate_requirement_evidence(
         [r.requirements for r in job_results] + [r.requirements for r in org_results]
@@ -593,6 +610,7 @@ def job_match_ranked(request):
                 "fit_score": r.fit_score,
                 "company_score": r.company_score,
                 "coverage": r.coverage,
+                "currency": currencies.get(r.listing_id),
                 "requirements": requirements,
                 "unsupported": r.unsupported,
                 "evidence_ids": r.evidence_ids,

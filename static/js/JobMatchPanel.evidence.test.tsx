@@ -780,8 +780,9 @@ describe('JobMatchPanel evidence qualifiers (issue #473)', () => {
     });
 
     test('figures are labelled as average rating, fit and requirement coverage', async () => {
-        await renderRanked([job([])]);
-        const labels = Array.from(screen.getByTestId('ranked-job-42').querySelectorAll('.job-match-figure-label'))
+        // With an empty list nothing is saved and coverage is not printed, so give it one priority.
+        await renderRanked([job([{path: 'industry', status: 'unknown', observed: null}])]);
+        const labels = Array.from(screen.getByTestId('ranked-job-42').querySelectorAll('.job-match-figure-label > .visually-hidden'))
             .map((el) => el.textContent);
         expect(labels).toEqual(['Average rating', 'Fit', 'Requirement coverage']);
         expect(screen.getByTestId('job-42-company-score')).toHaveTextContent('4.2 / 5');

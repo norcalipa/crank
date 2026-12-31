@@ -6,6 +6,7 @@ import {
     EVIDENCE_CHANGED_MARKER, EVIDENCE_STATUS_META, MATCH_TERMS, REQUIREMENT_MARKS, formatEvidenceDate, fundingRoundLabel,
     placeLine, rtoPolicyLabel, unrepeatedReasons,
 } from './labels';
+import {currencyPrefix} from './priorities/format';
 import {csrfFetch} from './priorities/csrf';
 import {safeHttpUrl} from './safeUrl';
 import {isCompanyId} from './company/companyId';
@@ -112,6 +113,8 @@ interface RankedJobMatch {
     score: number;
     reasons: string[];
     fit_score?: number | null;
+    // The currency a salary amount on this row is in (absent from older servers).
+    currency?: string;
     company_score?: number | null;
     coverage?: number;
     requirements?: RequirementOutcome[];
@@ -604,12 +607,16 @@ const jobFigures = (job: RankedJobMatch): Figure[] => {
     return [
         ratingFigure(job.company_score),
         figure('fit-score', MATCH_TERMS.fit, fit, fit == null ? '—' : `${fit.toFixed(1)} / 100`),
-        coverageFigure(job.coverage),
+        // An empty list says nothing is saved, so there is nothing to cover;
+        // an older server sends no list, and its figure is kept.
+        ...(job.requirements?.length === 0 ? [] : [coverageFigure(job.coverage)]),
     ];
 };
 
 /** A company row leads with the figure its list is sorted by, as the company view does (issue #584). */
 const orgFigures = (org: RankedOrgMatch): Figure[] => {
+    // With nothing saved there is nothing to have met or to cover (issue #619).
+    if (org.requirements?.length === 0) return [ratingFigure(org.company_score)];
     const met = org.priorities_met;
     return [
         figure('priorities-met', MATCH_TERMS.prioritiesMet, met && [met.met, met.counted], met ? `${met.met} of ${met.counted}` : '—'),
@@ -621,7 +628,7 @@ const orgFigures = (org: RankedOrgMatch): Figure[] => {
 /** The figures that are the same on every row of a list of two or more. */
 function sharedFigures(rows: Figure[][]): Figure[] {
     if (rows.length < 2) return [];
-    return rows[0].filter((first, idx) => rows.every((row) => row[idx].raw === first.raw));
+    return rows[0].filter((first) => rows.every((row) => row.find((item) => item.key === first.key)?.raw === first.raw));
 }
 
 /** Said once above the list instead of on each of its rows (issue #619). */
@@ -642,6 +649,30 @@ function SharedFigures({figures, lead, testid}: {figures: Figure[]; lead: string
     );
 }
 
+/** The words a row or its column heading has room for; the full term stays
+ * for assistive technology and in the tooltip. */
+const SHORT_LABEL: Record<FigureKey, string> = {
+    'priorities-met': 'Priorities', 'company-score': 'Rating', 'fit-score': 'Fit', coverage: 'Coverage',
+};
+
+/** The rows' figure labels, printed once on the rows' own grid where the panel
+ * is wide enough (popup.css), as the rankings do. Each row keeps its labels for
+ * assistive technology, so this line is hidden from it. */
+function ListColumns({first, rows, shared}: {first: string; rows: Figure[][]; shared: Figure[]}) {
+    const own = rows[0].filter((item) => !shared.some((same) => same.key === item.key));
+    return (
+        <div className="job-match-columns" aria-hidden="true">
+            <span className="job-match-columns-main">{first}</span>
+            <span className="job-match-columns-extras">Your priorities</span>
+            <span className="job-match-figures">
+                {own.map((item) => (
+                    <span key={item.key} className="job-match-figure" title={item.term.meaning}>{SHORT_LABEL[item.key]}</span>
+                ))}
+            </span>
+        </div>
+    );
+}
+
 /** A row's own figures: those its list does not share. */
 function RowFigures({figures, shared, scope}: {figures: Figure[]; shared: Figure[]; scope: string}) {
     const own = figures.filter((item) => !shared.some((same) => same.key === item.key));
@@ -650,7 +681,10 @@ function RowFigures({figures, shared, scope}: {figures: Figure[]; shared: Figure
         <div className="job-match-figures" role="list" aria-label="Match figures">
             {own.map((item) => (
                 <span key={item.key} role="listitem" className="job-match-figure">
-                    <span className="job-match-figure-label" title={item.term.meaning}>{item.term.label}</span>
+                    <span className="job-match-figure-label" title={item.term.meaning}>
+                        <span className="job-match-figure-short" aria-hidden="true">{SHORT_LABEL[item.key]}</span>
+                        <span className="visually-hidden">{item.term.label}</span>
+                    </span>
                     <strong className="job-match-figure-value" data-testid={`${scope}-${item.key}`}>{item.text}</strong>
                 </span>
             ))}
@@ -658,32 +692,27 @@ function RowFigures({figures, shared, scope}: {figures: Figure[]; shared: Figure
     );
 }
 
-/** A match reason that only names the work mode a chip already judges is
- * shown inside that chip, not as a second badge beside it (issue #619). */
-function foldModeReason(reasons: string[], requirements: RequirementOutcome[] | undefined): {reasons: string[]; mode: string | null} {
-    const plain = (value: unknown) => String(value).toLowerCase().replace(/[^a-z]/g, '');
-    const chip = (requirements ?? []).find(
-        (req) => req.path === 'work_location.modes' && req.status === 'match' && !evidenceChanged(req));
-    const mode = chip ? reasons.find((reason) => plain(reason) === plain(chip.observed)) ?? null : null;
-    return {reasons: mode === null ? reasons : reasons.filter((reason) => reason !== mode), mode};
-}
-
-/** Reason badges and requirement chips share one cell of the row. */
-function RowExtras({testid, reasons, requirements, canRecheck}: {
-    testid: string; reasons: string[]; requirements?: RequirementOutcome[]; canRecheck: boolean;
+/** Reason badges and requirement chips share one cell of the row. Every reason
+ * restates a matched requirement, so a row with chips prints no badges: the
+ * chip carries the value (issue #619). */
+function RowExtras({testid, reasons, requirements, currency, canRecheck}: {
+    testid: string; reasons: string[]; requirements?: RequirementOutcome[]; currency?: string; canRecheck: boolean;
 }) {
-    const folded = foldModeReason(reasons, requirements);
-    if (folded.reasons.length === 0 && !requirements?.length) return null;
+    const badges = requirements?.length ? [] : reasons;
+    // A priority a company is never checked for is named once above the list
+    // (orgOrderNote), not as a "?" on each company. A decided one always shows.
+    const chips = requirements?.filter((req) => req.counted !== false || req.status !== 'unknown');
+    if (badges.length === 0 && !chips?.length) return null;
     return (
         <div className="job-match-extras">
-            {folded.reasons.length > 0 && (
+            {badges.length > 0 && (
                 <div className="job-match-reasons" data-testid={testid}>
-                    {folded.reasons.map((reason, idx) => (
+                    {badges.map((reason, idx) => (
                         <span key={idx} className="badge bg-secondary small">{reason}</span>
                     ))}
                 </div>
             )}
-            <RequirementChips requirements={requirements} canRecheck={canRecheck} mode={folded.mode} />
+            <RequirementChips requirements={chips} currency={currency} canRecheck={canRecheck} />
         </div>
     );
 }
@@ -766,10 +795,62 @@ function chipQualifier(req: RequirementOutcome): {node: React.ReactNode; spoken:
     };
 }
 
+const titleCase = (text: string): string => text.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+// A matched country or region arrives lower-cased: "us" reads "US".
+const placeName = (text: string): string => (text.length <= 3 ? text.toUpperCase() : titleCase(text));
+
+const WORK_MODE: Record<string, string> = {remote: 'Remote', hybrid: 'Hybrid', 'in-office': 'In-office'};
+
+/** What a chip says after its mark, and its full name for assistive technology:
+ * the decided value where it speaks for itself, with the priority's name kept
+ * in the spoken form (issue #619). `currency` is the reader's (or the listing's
+ * own, which a match shares); an older server sends none, and no symbol is
+ * guessed. */
+function chipWords(req: RequirementOutcome, currency?: string): {text: string; name: string} {
+    const label = requirementLabel(req.path);
+    const seen = req.observed;
+    const plain = {text: label, name: label};
+    if (req.status === 'unknown' || seen == null || seen === '' || typeof seen === 'boolean') return plain;
+    const value = String(seen);
+    const match = req.status === 'match';
+    const named = (shown: string) => ({text: `${label}: ${shown}`, name: `${label}: ${shown}`});
+    const alone = (shown: string) => ({text: shown, name: `${label}: ${shown}`});
+    switch (req.path) {
+        case 'compensation.minimum_salary': {
+            // A mismatch can carry a currency code instead of an amount.
+            if (!match || !Number.isFinite(Number(seen))) return plain;
+            const amount = `${currency ? currencyPrefix(currency) : ''}${Number(seen).toLocaleString('en-US')}+`;
+            return {text: `Salary ${amount}`, name: `${label}: ${amount}`};
+        }
+        case 'compensation.equity_minimum_percent':
+            return named(`${value}%${match ? '+' : ''}`);
+        case 'work_location.modes': {
+            const mode = WORK_MODE[value.toLowerCase()];
+            if (!mode) return plain;
+            return match ? alone(mode) : named(mode);
+        }
+        case 'work_location.countries':
+        case 'geography.regions':
+            // A mismatch carries the listing's whole place text, already on the row.
+            return match ? alone(placeName(value)) : plain;
+        case 'funding_stage': {
+            // A stored stage is a letter code; anything else is words already.
+            const stage = value.length === 1 ? fundingRoundLabel(value.toUpperCase()) : titleCase(value);
+            return match ? alone(stage) : named(stage);
+        }
+        case 'industry':
+        case 'culture':
+            return match ? named(value) : plain;
+        default:
+            return plain;
+    }
+}
+
 /** Per-requirement chips in three visually distinct, non-color-duplicated
  * states, each qualified by the read-time status of the fact behind it. */
-function RequirementChips({requirements, canRecheck, mode}: {
-    requirements?: RequirementOutcome[]; canRecheck: boolean; mode?: string | null;
+function RequirementChips({requirements, currency, canRecheck}: {
+    requirements?: RequirementOutcome[]; currency?: string; canRecheck: boolean;
 }) {
     if (!requirements || requirements.length === 0) {
         return null;
@@ -802,16 +883,16 @@ function RequirementChips({requirements, canRecheck, mode}: {
                 }
                 const meta = REQUIREMENT_STATUS_META[req.status] || REQUIREMENT_STATUS_META.unknown;
                 const qualifier = chipQualifier(req);
-                const value = mode && req.path === 'work_location.modes' ? `: ${mode}` : '';
+                const words = chipWords(req, currency);
                 return (
                     <span key={idx} role="listitem"
                           className={`${meta.className}${qualifier?.unverified ? ' job-match-chip--unverified' : ''} small fw-normal`}
                           data-testid={`requirement-${req.path}`}
                           data-status={req.status}
                           data-evidence-state={req.evidence_status?.state}
-                          aria-label={`${label}${value}: ${meta.word}${qualifier ? `, ${qualifier.spoken}` : ''}`}>
+                          aria-label={`${words.name}: ${meta.word}${qualifier ? `, ${qualifier.spoken}` : ''}`}>
                         <span aria-hidden="true">{meta.marker}</span>{' '}
-                        <span>{label}{value}{qualifier && <span className="job-match-chip-sep" aria-hidden="true"> ·</span>}</span>
+                        <span>{words.text}{qualifier && <span className="job-match-chip-sep" aria-hidden="true"> ·</span>}</span>
                         {qualifier && <>{' '}<span className="job-match-chip-qualifier">{qualifier.node}</span></>}
                     </span>
                 );
@@ -2046,11 +2127,12 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                         <MatchLegend />
                     </div>
                     {jobs.length > 0 && (
-                        <div data-testid="ranked-job-matches" className="mb-3">
+                        <div data-testid="ranked-job-matches" className="job-match-list mb-3">
                             <div className="job-match-list-head">
                                 <h3 className="job-match-section-heading mb-2">Ranked Job Listings</h3>
                                 <SharedFigures figures={jobShared} lead="Every listing" testid="shared-job-figures" />
                             </div>
+                            <ListColumns first="Job" rows={jobs.map(jobFigures)} shared={jobShared} />
                             {jobs.map((match) => {
                                 const listing = safeHttpUrl(match.canonical_url);
                                 const place = placeLine(match.location_text, match.is_remote);
@@ -2064,22 +2146,21 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                                                    className="job-match-title fw-bold job-match-name"
                                                    aria-label={`Open listing for ${match.title} (opens in a new tab)`}>
                                                     {match.title}
+                                                    <i className="fa-solid fa-arrow-up-right-from-square job-match-title-out" aria-hidden="true"></i>
                                                 </a>
                                             ) : (
                                                 <span className="job-match-title fw-bold text-break">{match.title}</span>
                                             )}
+                                        </div>
+                                        <small className="job-match-place text-muted text-break">
                                             <CompanyName id={match.organization_id} name={match.employer_name}
                                                          className="job-match-company" />
-                                        </div>
-                                        {place && (
-                                            <small className="job-match-place text-muted text-break">
-                                                <Icon name="map-pin" className="me-1" />{place}
-                                            </small>
-                                        )}
+                                            {place && <> · {place}</>}
+                                        </small>
                                     </div>
                                     <RowExtras testid={`job-reasons-${match.listing_id}`}
                                                reasons={unrepeatedReasons(match.reasons, place)}
-                                               requirements={match.requirements} canRecheck={canRecheck} />
+                                               requirements={match.requirements} currency={match.currency} canRecheck={canRecheck} />
                                     <RowFigures scope={`job-${match.listing_id}`} figures={jobFigures(match)} shared={jobShared} />
                                     {match.organization_id != null && (
                                         <SuggestCorrectionButton organizationId={match.organization_id}
@@ -2091,7 +2172,7 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                         </div>
                     )}
                     {orgs.length > 0 && (
-                        <div data-testid="ranked-org-matches">
+                        <div data-testid="ranked-org-matches" className="job-match-list">
                             <div className="job-match-list-head">
                                 <h3 className="job-match-section-heading mb-2">Ranked Organizations</h3>
                                 <SharedFigures figures={orgShared} lead="Every company" testid="shared-org-figures" />
@@ -2101,6 +2182,7 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                                     {orderNote}
                                 </p>
                             )}
+                            <ListColumns first="Company" rows={orgs.map(orgFigures)} shared={orgShared} />
                             {orgs.map((org) => {
                                 const website = safeHttpUrl(org.url);
                                 const details = `${fundingRoundLabel(org.funding_round, 'Unknown')} · ${rtoPolicyLabel(org.rto_policy, 'Unknown')}`;
