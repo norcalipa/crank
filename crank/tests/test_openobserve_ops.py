@@ -3,8 +3,9 @@
 """Checks for `ops/openobserve/` (OpenObserve plan, OO3).
 
 The manifest is applied by hand, so its text is all CI can check: each rule runs
-on the real file (no problems) and on a mutated copy (problems). `sync.py` runs
-against a fake of the OpenObserve API on the loopback interface.
+on the real file (no problems) and on a mutated copy (problems). `sync.py` and
+the sidecar's script run against a fake of the OpenObserve API on the loopback
+interface.
 """
 
 import base64
@@ -16,9 +17,12 @@ import json
 import os
 import re
 import runpy
+import signal
 import stat
+import subprocess
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -105,10 +109,32 @@ def limit_problems(documents):
 
 
 def volume_problems(documents):
-    """The path exists only inside the image, so an unmounted image stops the pod."""
-    path = _kind(documents, "PersistentVolume")["spec"]["local"]["path"]
-    inside = path.startswith(VOLUME_MOUNT) and ".." not in path
-    return [] if inside else [f"volume path {path} is not inside {VOLUME_MOUNT}"]
+    """The data directory is the capped volume, and only exists when it is mounted."""
+    problems = []
+    volume = _kind(documents, "PersistentVolume")
+    path = volume["spec"]["local"]["path"]
+    if not path.startswith(VOLUME_MOUNT) or ".." in path:
+        problems.append(f"volume path {path} is not inside {VOLUME_MOUNT}")
+    claim = _kind(documents, "PersistentVolumeClaim")
+    if claim["spec"].get("volumeName") != volume["metadata"]["name"]:
+        problems.append("the claim does not name the volume")
+    pod = _kind(documents, "Deployment")["spec"]["template"]["spec"]
+    data = next(v for v in pod["volumes"] if v["name"] == "data")
+    if data.get("persistentVolumeClaim", {}).get("claimName") != claim["metadata"]["name"]:
+        problems.append("the data volume is not the claim")
+    server = pod["containers"][0]
+    mounts = {m["name"]: m["mountPath"] for m in server["volumeMounts"]}
+    env = {e["name"]: e.get("value") for e in server["env"]}
+    if (env.get("ZO_DATA_DIR") or "").rstrip("/") != mounts.get("data"):
+        problems.append("ZO_DATA_DIR is not where the data volume is mounted")
+    return problems
+
+
+def sidecar_image_problems(documents):
+    """The server image has no shell, so the sidecar cannot run in it."""
+    server, sidecar = _kind(documents, "Deployment")["spec"]["template"]["spec"]["containers"]
+    repository = lambda container: re.split(r"[:@]", container["image"])[0]
+    return [sidecar["name"]] if repository(sidecar) == repository(server) else []
 
 
 def outbound_problems(documents):
@@ -141,6 +167,7 @@ RULES = (
     limit_problems,
     volume_problems,
     outbound_problems,
+    sidecar_image_problems,
 )
 
 
@@ -202,6 +229,37 @@ class ManifestLintTests(SimpleTestCase):
             lambda d: _kind(d, "PersistentVolume")["spec"]["local"].update(
                 path="/data/openobserve/data"
             ),
+        )
+
+    def test_a_pod_that_does_not_use_the_capped_volume_is_flagged(self):
+        def pod(d):
+            return _kind(d, "Deployment")["spec"]["template"]["spec"]
+
+        def data_volume(d):
+            return next(v for v in pod(d)["volumes"] if v["name"] == "data")
+
+        def empty_dir(d):
+            data_volume(d).pop("persistentVolumeClaim")
+            data_volume(d)["emptyDir"] = {}
+
+        def data_dir(d):
+            next(e for e in _containers(d)[0]["env"] if e["name"] == "ZO_DATA_DIR")[
+                "value"
+            ] = "/tmp/"
+
+        for mutate in (
+            empty_dir,
+            data_dir,
+            lambda d: data_volume(d)["persistentVolumeClaim"].update(claimName="x"),
+            lambda d: _containers(d)[0]["volumeMounts"][0].update(mountPath="/x"),
+            lambda d: _kind(d, "PersistentVolumeClaim")["spec"].update(volumeName="x"),
+        ):
+            self._assert_flagged(volume_problems, mutate)
+
+    def test_a_sidecar_in_the_server_image_is_flagged(self):
+        self._assert_flagged(
+            sidecar_image_problems,
+            lambda d: _containers(d)[1].update(image=_containers(d)[0]["image"]),
         )
 
     def test_an_outbound_feature_left_on_is_flagged(self):
@@ -267,6 +325,7 @@ class SchemaTests(SimpleTestCase):
             {
                 "root-disk-low": ("host_vitals", ["<", "8"], 15),
                 "telemetry-volume-high": ("host_vitals", [">", "70"], 15),
+                "vitals-silent": ("host_vitals", ["<", "1"], 15),
                 "crank-silent": ("crank_app", ["<", "1"], 15),
                 "crank-errors": ("crank_app", [">", "5"], 15),
             },
@@ -276,6 +335,25 @@ class SchemaTests(SimpleTestCase):
             fields = self.streams[alert["stream_name"]]["fields"]
             columns = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b|\brecord_type\b", sql))
             self.assertLessEqual(columns - {alert["stream_name"]}, set(fields))
+
+    def test_every_alert_is_evaluated_and_sent_to_the_owner(self):
+        for alert in sync.load_alerts():
+            with self.subTest(alert=alert["name"]):
+                period = alert["trigger_condition"]["period"]
+                self.assertEqual(
+                    alert["trigger_condition"],
+                    {
+                        "period": period,
+                        "operator": ">=",
+                        "threshold": 1,
+                        "frequency": 5,
+                        "frequency_type": "minutes",
+                        "silence": 60,
+                    },
+                )
+                self.assertEqual(alert["destinations"], ["owner"])
+                self.assertIs(alert["is_real_time"], False)
+                self.assertIs(alert["enabled"], True)
 
     def test_the_comparison_goes_in_having(self):
         body = sync.alert_body(
@@ -316,6 +394,8 @@ class FakeOpenObserve(ThreadingHTTPServer):
         self.writes = []
         self.fail = None
         self.token_enabled = True
+        self.paths = []
+        self.rows = []
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -333,6 +413,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle(self):
         server = self.server
+        server.paths.append(urlsplit(self.path).path)
+        if self.path.endswith("/_json"):
+            return self._ingest()
         expected = base64.b64encode(b"admin@example.com:right").decode()
         if self.headers["Authorization"] != f"Basic {expected}":
             return self._answer(401)
@@ -355,6 +438,14 @@ class _Handler(BaseHTTPRequestHandler):
             return self._alerts(parts[4:], body)
         return self._answer(404)
 
+    def _ingest(self):
+        rows = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        expected = base64.b64encode(b"vitals:good").decode()
+        if self.headers["Authorization"] != f"Basic {expected}":
+            return self._answer(401)
+        self.server.rows += rows
+        return self._answer(200, {})
+
     def _streams(self, name, action, body):
         streams = self.server.streams
         if self.command == "GET":
@@ -374,7 +465,10 @@ class _Handler(BaseHTTPRequestHandler):
     def _alerts(self, rest, body):
         alerts = self.server.alerts
         if self.command == "GET" and not rest:
-            items = [{"name": a["name"], "alert_id": i} for i, a in alerts.items()]
+            items = [
+                {"name": a["name"], "alert_id": i, "enabled": a["enabled"]}
+                for i, a in alerts.items()
+            ]
             return self._answer(200, {"list": items})
         identifier = rest[0] if rest else f"id{len(alerts)}"
         if self.command == "GET":
@@ -399,12 +493,89 @@ class _Handler(BaseHTTPRequestHandler):
         return self._answer(200, {"data": tokens})
 
 
+def _fake_server(test):
+    server = FakeOpenObserve()
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return server
+
+
+class SidecarScriptTests(SimpleTestCase):
+    """The manifest's script, run by the local `sh` with its two paths replaced."""
+
+    def setUp(self):
+        self.server = _fake_server(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name) / "log"
+        sidecar = _containers(_manifest())[1]
+        script = sidecar["args"][0]
+        script = script.replace("127.0.0.1:5080", f"127.0.0.1:{self.server.server_port}")
+        self.command = sidecar["command"][1:] + [script.replace("used /data", f"used {folder.name}")]
+
+    def start(self, token):
+        with self.log.open("w") as log:
+            process = subprocess.Popen(
+                ["sh", *self.command],
+                env={"PATH": os.environ["PATH"], "TOKEN": token},
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        # The group holds the `sleep` that outlives the shell outside a container.
+        self.addCleanup(process.wait)
+        self.addCleanup(os.killpg, process.pid, signal.SIGKILL)
+        return process
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 15
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, self.log.read_text())
+            time.sleep(0.05)
+
+    def test_it_posts_a_row_and_stops_on_sigterm(self):
+        process = self.start("good")
+        self.wait_for(lambda: self.server.rows)
+        self.assertEqual(
+            set(self.server.rows[0]),
+            {f for s in sync.load_streams() if s["name"] == "host_vitals" for f in s["fields"]},
+        )
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(timeout=10), 0)
+
+    def test_a_refused_post_is_logged(self):
+        self.start("disabled")
+        self.wait_for(lambda: "401" in self.log.read_text())
+        self.assertEqual(self.server.rows, [])
+
+
+class VolumeRunbookTests(SimpleTestCase):
+    def test_creating_the_volume_stops_when_the_image_exists(self):
+        runbook = (REPO_ROOT / "docs" / "runbook-openobserve.md").read_text(encoding="utf-8")
+        script = next(
+            block for block in re.findall(r"sudo sh -euc '\n(.*?)\n'\n", runbook, re.S)
+            if "mkfs" in block
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "volume.img"
+            image.write_text("history")
+            done = subprocess.run(
+                # Nothing is on PATH, so no command after the guard can run.
+                ["/bin/sh", "-euc", script.replace("/data/openobserve", folder)],
+                env={"PATH": "/nonexistent"},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertIn("already exists. Nothing was changed.", done.stderr)
+            self.assertEqual(image.read_text(), "history")
+
+
 class SyncTests(SimpleTestCase):
     def setUp(self):
-        self.server = FakeOpenObserve()
-        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+        self.server = _fake_server(self)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.env = mock.patch.dict(
             os.environ,
@@ -446,7 +617,7 @@ class SyncTests(SimpleTestCase):
         self.assertNotIn("DIFFERENT", output)
         for name in self.names():
             self.assertIn(f"PENDING SETUP alert {name}", output)
-        self.assertIn("0 difference(s), 4 alert(s) pending setup", output)
+        self.assertIn("0 difference(s), 5 alert(s) pending setup", output)
         self.assertEqual(self.server.writes, [])
 
     def test_drift_fails_the_check_while_alerts_are_pending(self):
@@ -455,7 +626,7 @@ class SyncTests(SimpleTestCase):
         status, output = self.run_sync("check")
         self.assertEqual(status, 1, output)
         self.assertIn("DIFFERENT stream host_vitals: field load1 is missing", output)
-        self.assertIn("1 difference(s), 4 alert(s) pending setup", output)
+        self.assertIn("1 difference(s), 5 alert(s) pending setup", output)
 
     def test_a_later_apply_creates_the_alerts_and_then_changes_nothing(self):
         self.run_sync("apply")
@@ -495,6 +666,25 @@ class SyncTests(SimpleTestCase):
         self.assertIn(f"updated alert {alert['name']}", output)
         self.assertEqual(self.run_sync("check")[0], 0)
 
+    def test_an_alert_that_is_not_in_the_file_is_reported_and_kept(self):
+        self.server.destinations.add("owner")
+        self.run_sync("apply")
+        old = copy.deepcopy(self.server.alerts["id0"])
+        old["name"] = "renamed-away"
+        self.server.alerts["old"] = old
+        self.server.writes.clear()
+        for command, expected in (("apply", 0), ("check", 1)):
+            status, output = self.run_sync(command)
+            self.assertEqual(status, expected, output)
+        self.assertIn(
+            "DIFFERENT alert renamed-away: enabled but not in server_alerts", output
+        )
+        self.assertEqual(self.server.writes, [])
+        old["enabled"] = False
+        status, output = self.run_sync("check")
+        self.assertEqual(status, 0, output)
+        self.assertIn("IGNORED alert renamed-away", output)
+
     def test_an_existing_alert_is_not_rewritten_without_a_destination(self):
         self.server.destinations.add("owner")
         self.run_sync("apply")
@@ -530,10 +720,14 @@ class SyncTests(SimpleTestCase):
     def test_a_server_error_or_redirect_does_not_print_the_answer(self):
         for code in (500, 302):
             self.server.fail = code
+            self.server.paths.clear()
             status, output = self.run_sync("apply")
             self.assertEqual(status, 2)
             self.assertIn(f"HTTP {code}", output)
             self.assertNotIn("o2oi_", output)
+            # A followed redirect would take the admin password with it.
+            self.assertEqual(len(self.server.paths), 1)
+            self.assertNotIn("/elsewhere", self.server.paths)
 
     def test_a_server_that_is_not_there(self):
         self.url = "http://127.0.0.1:1"
@@ -585,9 +779,10 @@ class SyncTests(SimpleTestCase):
             self.assertIn("already exists", output)
             self.assertEqual(out.read_text(), "keep")
             self.assertEqual(self.server.tokens, [])
-            for name in ("a", "b"):
-                status, _ = self.run_sync("token", "crank", "--out", f"{folder}/{name}")
+            for name, reused in (("a", False), ("b", True)):
+                status, output = self.run_sync("token", "crank", "--out", f"{folder}/{name}")
                 self.assertEqual(status, 0)
+                self.assertEqual("its value has not changed" in output, reused, output)
             self.assertEqual(len(self.server.tokens), 1)
 
     def test_a_disabled_token_is_not_written(self):
@@ -596,4 +791,5 @@ class SyncTests(SimpleTestCase):
             status, output = self.run_sync("token", "crank", "--out", f"{folder}/x")
             self.assertEqual(status, 2)
             self.assertIn("disabled", output)
+            self.assertIn("choose a name not used before", output)
             self.assertFalse(os.path.exists(f"{folder}/x"))

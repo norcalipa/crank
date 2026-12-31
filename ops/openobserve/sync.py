@@ -219,9 +219,8 @@ def alert_differences(wanted, actual, prefix=""):
     return differences
 
 
-def alert_ids(client):
-    answer = client.request("GET", f"/api/v2/{client.org}/alerts")
-    return {item["name"]: item["alert_id"] for item in answer["list"]}
+def list_alerts(client):
+    return client.request("GET", f"/api/v2/{client.org}/alerts")["list"]
 
 
 def has_destination(client):
@@ -229,9 +228,9 @@ def has_destination(client):
     return client.request("GET", path, missing_ok=True) is not None
 
 
-def compare_alerts(client, alerts):
+def compare_alerts(client, alerts, listed):
     """Yield `(wanted, id or None, names of the differing settings)`."""
-    ids = alert_ids(client)
+    ids = {item["name"]: item["alert_id"] for item in listed}
     for wanted in alerts:
         identifier = ids.get(wanted["name"])
         differences = []
@@ -255,7 +254,7 @@ def apply(client, streams, alerts):
     destination = has_destination(client)
     reason = f"no alert destination named '{DESTINATION}'"
     skipped = 0
-    for wanted, identifier, differences in list(compare_alerts(client, alerts)):
+    for wanted, identifier, differences in list(compare_alerts(client, alerts, list_alerts(client))):
         name = wanted["name"]
         if identifier and not differences:
             continue
@@ -284,7 +283,8 @@ def check(client, streams, alerts):
     for stream in streams:
         differences += check_stream(client, stream)
     destination = has_destination(client)
-    for wanted, identifier, settings in compare_alerts(client, alerts):
+    listed = list_alerts(client)
+    for wanted, identifier, settings in compare_alerts(client, alerts, listed):
         name = wanted["name"]
         if identifier:
             differences += [f"alert {name}: {setting} differs" for setting in settings]
@@ -292,6 +292,19 @@ def check(client, streams, alerts):
             differences.append(f"alert {name}: does not exist")
         else:
             pending.append(name)
+    # A renamed or removed alert stays on the server and keeps sending. Nothing
+    # is deleted here: the owner may have added it by hand.
+    wanted_names = {wanted["name"] for wanted in alerts}
+    disabled = []
+    for item in listed:
+        if item["name"] in wanted_names:
+            continue
+        if item.get("enabled", True):
+            differences.append(f"alert {item['name']}: enabled but not in server_alerts")
+        else:
+            disabled.append(item["name"])
+    for name in disabled:
+        print(f"IGNORED alert {name}: not in server_alerts, and disabled")
     for difference in differences:
         print(f"DIFFERENT {difference}")
     for name in pending:
@@ -315,16 +328,24 @@ def write_token(client, name, out):
         )
 
     token = find()
-    if token is None:
+    reused = token is not None
+    if not reused:
         client.request("POST", path, {"name": name})
         token = find()
     if not token or not token.get("enabled"):
-        raise ApiError(f"token {name} is disabled or was not created")
+        raise ApiError(
+            f"token {name} is disabled or was not created; choose a name not used before"
+        )
     descriptor = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         os.fchmod(handle.fileno(), 0o600)
         handle.write(f"{TOKEN_VARIABLE}={token['token']}\n")
     print(f"wrote {TOKEN_VARIABLE} for token {name} to {out}")
+    if reused:
+        print(
+            f"token {name} already existed, so its value has not changed. "
+            "To rotate, use a name not used before."
+        )
     return 0
 
 

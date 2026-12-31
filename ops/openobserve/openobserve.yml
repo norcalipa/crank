@@ -153,22 +153,25 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
+        # The server image has no shell or tools, so the readings come from curl's.
         - name: vitals
-          image: public.ecr.aws/zinclabs/openobserve:v1.3.0@sha256:8a7a4e2ea1b7e5ca8b38291e16921ac6c141c2f7370ce45b00e0eb8225c048b9
+          image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
           command: ["/bin/sh", "-c"]
           args:
             - |
+              # This shell is PID 1: without a trap it ignores SIGTERM.
+              trap 'exit 0' TERM
               used() { df -P "$1" | awk 'NR==2 {printf "%.0f,%.0f", $3 * 1024, $4 * 1024}'; }
               while true; do
                 if [ -n "$TOKEN" ]; then
                   r=$(used /); d=$(used /data)
                   m=$(awk '/^MemAvailable/ {printf "%.0f", $2 * 1024}' /proc/meminfo)
                   l=$(cut -d' ' -f1 /proc/loadavg)
-                  printf 'user = "vitals:%s"\n' "$TOKEN" | curl -sS -m 10 -o /dev/null -K - \
+                  printf 'user = "vitals:%s"\n' "$TOKEN" | curl -fsS -m 10 -o /dev/null -K - \
                     -H 'Content-Type: application/json' http://127.0.0.1:5080/api/default/host_vitals/_json \
                     -d "[{\"root_used\":${r%,*},\"root_free\":${r#*,},\"telemetry_used\":${d%,*},\"telemetry_free\":${d#*,},\"mem_available\":$m,\"load1\":$l}]" || true
                 fi
-                sleep 300
+                sleep 300 & wait $!
               done
           env:
             - name: TOKEN
