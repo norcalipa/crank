@@ -88,6 +88,9 @@ if DEBUG:
     )
 
 MIDDLEWARE = [
+    # First, so that a request span covers the whole request. It does nothing
+    # unless telemetry export is configured.
+    'crank.telemetry.TelemetryMiddleware',
     'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',

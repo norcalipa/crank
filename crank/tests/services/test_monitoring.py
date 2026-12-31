@@ -92,16 +92,17 @@ class MonitoringContractTests(TestCase):
 
     @patch("crank.telemetry.emit")
     def test_record_metric_emits_a_metric_record(self, record):
-        monitoring.record_metric("Crank/Test/LatencyMs", 12, {"prompt": "private"})
+        monitoring.record_metric("firecrawl_requests_total", 12, {"prompt": "private"})
+        monitoring.record_metric("Crank/Test/LatencyMs", 12)
         record.assert_called_once_with(
             "crank_app",
-            {"record_type": "metric", "metric_name": "Crank/Test/LatencyMs", "value": 12.0},
+            {"record_type": "metric", "metric_name": "firecrawl_requests_total", "value": 12.0},
         )
 
     @patch("crank.telemetry.emit", side_effect=RuntimeError("telemetry down"))
     def test_telemetry_failure_never_reaches_the_caller(self, record):
         monitoring.record_event("source_stage", {"source_key": "adapter.v1"})
-        monitoring.record_metric("Crank/Test/LatencyMs", 12.5)
+        monitoring.record_metric("firecrawl_requests_total", 12.5)
         self.assertEqual(record.call_count, 2)
 
     @patch("crank.services.agent_runs.monitoring.record_event")

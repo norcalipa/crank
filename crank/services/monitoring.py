@@ -11,7 +11,10 @@ identifiers are never accepted as event attributes.
 from __future__ import annotations
 
 import functools
+import logging
 import re
+import traceback
+from pathlib import Path
 from typing import Any, Mapping
 
 from crank import telemetry
@@ -409,8 +412,21 @@ def record_event(event_name: str, attributes: Mapping[str, Any] | None = None) -
         return
 
 
+# The only metrics that are sent.
+METRIC_NAMES = frozenset(
+    {
+        "Crank/AgentRun/DurationMs",
+        "firecrawl_requests_total",
+        "firecrawl_errors_total",
+        "firecrawl_credits_total",
+    }
+)
+
+
 def record_metric(name: str, value: float, attributes: Mapping[str, Any] | None = None) -> None:
-    """Record a named metric with only stable dimensions."""
+    """Record one of the named metrics. Any other name is dropped."""
+    if name not in METRIC_NAMES:
+        return
     try:
         telemetry.emit(
             "crank_app",
@@ -418,6 +434,87 @@ def record_metric(name: str, value: float, attributes: Mapping[str, Any] | None 
         )
     except Exception:
         return
+
+
+_HTTP_METHODS = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"}
+)
+_ROOT = Path(__file__).resolve().parents[2]
+_FRAME_LIMIT = 6
+
+
+def _method(method: Any) -> str:
+    # The method is whatever the client sent.
+    return method if method in _HTTP_METHODS else "OTHER"
+
+
+def span_attributes(
+    method: str, route: str, status_code: int, query_count: int, query_ms: float
+) -> dict:
+    """The five attributes of a request span. ``route`` is the URL pattern."""
+    return {
+        "http.request.method": _method(method),
+        "http.route": str(route),
+        "http.response.status_code": int(status_code),
+        "db.query_count": int(query_count),
+        "db.duration_ms": round(float(query_ms), 3),
+    }
+
+
+def _source_path(filename: str) -> str:
+    """A path that says where the code is, not where it is installed."""
+    path = Path(filename)
+    if "site-packages" in path.parts:
+        return "/".join(path.parts[path.parts.index("site-packages") + 1:])
+    if path.is_relative_to(_ROOT):
+        return path.relative_to(_ROOT).as_posix()
+    return path.name
+
+
+def _exception_attributes(error: BaseException) -> dict:
+    """Type and innermost frames of an exception. Never its message."""
+    kind = type(error)
+    name = kind.__qualname__
+    if kind.__module__ != "builtins":
+        name = f"{kind.__module__}.{name}"
+    # walk_tb reads no source lines and no local variables.
+    frames = [
+        f"{_source_path(frame.f_code.co_filename)}:{line}:{frame.f_code.co_name}"
+        for frame, line in traceback.walk_tb(error.__traceback__)
+    ]
+    return {"exception_type": name, "frames": "\n".join(frames[-_FRAME_LIMIT:])}
+
+
+def record_error(
+    error: BaseException, route: str | None = None, method: str | None = None
+) -> None:
+    """Record an unhandled error from a request or a command."""
+    payload = {"record_type": "error", **_exception_attributes(error)}
+    if route is not None:
+        payload["route"] = route
+    if method is not None:
+        payload["method"] = _method(method)
+    telemetry.emit("crank_app", payload)
+
+
+def record_log(record: logging.LogRecord) -> None:
+    """Record where something was logged. Never the message or its arguments."""
+    payload = {
+        "record_type": "log",
+        "logger": record.name,
+        "level": logging.getLevelName(record.levelno),
+        "file": _source_path(record.pathname),
+        "line": record.lineno,
+        "function": record.funcName,
+    }
+    if record.exc_info and record.exc_info[1] is not None:
+        payload.update(_exception_attributes(record.exc_info[1]))
+    telemetry.emit("crank_app", payload)
+
+
+def record_heartbeat() -> None:
+    """Record that a web process is serving and ready."""
+    telemetry.emit("crank_app", {"record_type": "heartbeat"})
 
 
 def latency_bucket(ms: int) -> str:
@@ -452,7 +549,12 @@ __all__ = [
     "failure_stage_for",
     "failure_reason",
     "latency_bucket",
+    "METRIC_NAMES",
+    "record_error",
     "record_event",
+    "record_heartbeat",
+    "record_log",
+    "span_attributes",
     "record_metric",
     "capability_enabled",
 ]

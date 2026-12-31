@@ -6,6 +6,8 @@ import os
 import sys
 from dotenv import load_dotenv
 
+from crank import telemetry
+
 def main():
     load_dotenv()
 
@@ -19,7 +21,21 @@ def main():
             "available on your PYTHONPATH environment variable? Did you "
             "forget to activate a virtual environment?"
         ) from exc
-    execute_from_command_line(sys.argv)
+    # The reloader's parent only watches files and restarts the child.
+    reloader_parent = (
+        "runserver" in sys.argv[1:]
+        and "--noreload" not in sys.argv
+        and os.environ.get("RUN_MAIN") != "true"
+    )
+    if not reloader_parent:
+        telemetry.start()
+    try:
+        execute_from_command_line(sys.argv)
+    except Exception as exc:
+        telemetry.record_error(exc)
+        raise
+    finally:
+        telemetry.stop()
 
 
 if __name__ == '__main__':

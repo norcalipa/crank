@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 
 from django.conf import settings
 from django.core.cache import cache
@@ -52,15 +53,30 @@ _CONTENTHASH_PATTERN = re.compile(r"\.([0-9a-f]{8,64})\.(?:js|mjs|css)$")
 UNKNOWN = "unknown"
 
 
+# The commit the image was built from, written by the image build.
+_RELEASE_FILE = Path(__file__).resolve().parents[1] / "RELEASE"
+
+
+def _release_file_sha() -> str:
+    try:
+        value = _RELEASE_FILE.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return UNKNOWN
+    return value if _GIT_SHA_PATTERN.match(value) else UNKNOWN
+
+
 def git_sha() -> str:
-    """Return the first set backend git SHA / image identifier, else ``unknown``."""
+    """Return the backend git SHA / image identifier, else ``unknown``.
+
+    The environment variables come first, then the ``RELEASE`` file.
+    """
     for name in _GIT_SHA_ENV_VARS:
         value = os.environ.get(name)
         if value:
             value = value.strip()
             if _GIT_SHA_PATTERN.match(value):
                 return value
-    return UNKNOWN
+    return _release_file_sha()
 
 
 def _manifest_path() -> str:
