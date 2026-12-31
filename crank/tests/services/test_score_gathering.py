@@ -231,7 +231,7 @@ class ScoreGatheringServiceTests(TestCase):
         with patch(
             "crank.services.score_gathering.build_adapter",
             side_effect=lambda source: adapters[source.pk],
-        ), patch("newrelic.agent.record_custom_event") as vendor:
+        ), patch("crank.telemetry.emit") as vendor:
             gather_scores(self.make_run(), resolution_config=self.config)
         events = [c.args[1] for c in vendor.call_args_list if c.args[1].get("event_name") == "source_stage"]
         by_status = {e["status"]: e for e in events}

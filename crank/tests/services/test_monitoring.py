@@ -78,25 +78,34 @@ class MonitoringContractTests(TestCase):
         self.assertEqual(monitoring.failure_reason(ConnectionError()), "upstream")
         self.assertEqual(monitoring.failure_reason(None), "none")
 
-    @patch("crank.services.monitoring.newrelic.agent.record_custom_event")
-    def test_record_event_mocks_new_relic_and_never_sends_content(self, record):
+    @patch("crank.telemetry.emit")
+    def test_record_event_never_sends_content(self, record):
         monitoring.record_event(
             "source_stage",
             {"source_key": "adapter.v1", "content": "raw source body"},
         )
         record.assert_called_once()
         event_type, payload = record.call_args.args
-        self.assertEqual(event_type, "CrankOperation")
+        self.assertEqual(event_type, "crank_operation")
         self.assertEqual(payload["source_key"], "adapter.v1")
         self.assertNotIn("content", payload)
 
-    @patch("crank.services.monitoring.newrelic.agent.record_custom_metric")
-    def test_record_metric_is_best_effort(self, record):
+    @patch("crank.telemetry.emit")
+    def test_record_metric_emits_a_metric_record(self, record):
+        monitoring.record_metric("Crank/Test/LatencyMs", 12, {"prompt": "private"})
+        record.assert_called_once_with(
+            "crank_app",
+            {"record_type": "metric", "metric_name": "Crank/Test/LatencyMs", "value": 12.0},
+        )
+
+    @patch("crank.telemetry.emit", side_effect=RuntimeError("telemetry down"))
+    def test_telemetry_failure_never_reaches_the_caller(self, record):
+        monitoring.record_event("source_stage", {"source_key": "adapter.v1"})
         monitoring.record_metric("Crank/Test/LatencyMs", 12.5)
-        record.assert_called_once_with("Crank/Test/LatencyMs", 12.5)
+        self.assertEqual(record.call_count, 2)
 
     @patch("crank.services.agent_runs.monitoring.record_event")
-    @patch("crank.services.agent_runs.newrelic.agent.record_custom_event")
+    @patch("crank.telemetry.emit")
     def test_agent_event_only_contains_scalar_allowlisted_counts(
         self, record, operation_event
     ):

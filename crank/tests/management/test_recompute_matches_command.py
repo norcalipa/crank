@@ -101,7 +101,7 @@ class RecomputeMatchesCommandTests(TestCase):
             with patch(
                 "crank.management.commands.recompute_matches.match_recompute.drain",
                 return_value={**base, "users_failed": failed},
-            ), patch("newrelic.agent.record_custom_event") as vendor:
+            ), patch("crank.telemetry.emit") as vendor:
                 self.call()
             (batch,) = [
                 c.args[1] for c in vendor.call_args_list
