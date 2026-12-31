@@ -180,7 +180,7 @@ describe('CompanyView evidence status (#473)', () => {
         if (conflict) expectConflictAtFact('RTO Policy');
         else expect(onlyBadge('RTO Policy')).toHaveTextContent('Profile data');
         const note = screen.getByTestId('profile-differs-rto_policy');
-        expect(note).toHaveTextContent('Office policy: source says “Hybrid” (see Field evidence)');
+        expect(note).toHaveTextContent('RTO Policy: source says “Hybrid” (see Field evidence)');
         // Under the fact cells, not in the details row above the score card.
         expect(rto).not.toContainElement(note);
         expect(screen.getByTestId('company-source-notes')).toContainElement(note);
@@ -194,7 +194,7 @@ describe('CompanyView evidence status (#473)', () => {
         open();
         await screen.findByTestId('coverage-summary');
         expect(screen.getByTestId('profile-differs-rto_policy'))
-            .toHaveTextContent('Office policy: Source covers US only (see Field evidence)');
+            .toHaveTextContent('RTO Policy: Source covers US only (see Field evidence)');
     });
 
     test('the sourced-value note clips a long free-text evidence value', async () => {

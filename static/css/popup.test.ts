@@ -1179,7 +1179,15 @@ describe('company view visual review fixes (issue #619a)', () => {
 
     it('gives the header controls a 3:1 edge and one amber focus ring', () => {
         expect(popupCss).toMatch(/\.company-view \.company-view-back,\s*\.company-view \.company-view-header \.assistant-launcher \{\s*border-color: #64748b;/);
-        expect(popupCss).toMatch(/\.company-view-back:focus-visible,\s*\.company-view \.company-view-details a:focus-visible \{\s*outline: 3px solid var\(--bs-warning\);/);
+        expect(popupCss).toMatch(/\.company-view-back:focus-visible,\s*\.company-view \.company-view-details a:focus-visible,\s*\.company-view \.card-body \.btn:focus-visible \{\s*outline: 3px solid var\(--bs-warning\);/);
+    });
+
+    it('gives "Field evidence" a 44px target that adds no height to its line', () => {
+        const rule = popupCss.match(/\.popup-details \.card-body \.company-view-note-link \{[^}]*\}/)![0];
+        expect(rule).toContain('margin-block: calc(.75em - 22px);');
+        expect(rule).not.toContain('min-height');
+        expect(popupCss).toMatch(/\.company-view-note-link:focus-visible::after \{[^}]*inset: calc\(17px - \.75em\) -5px;[^}]*border: 3px solid var\(--bs-warning\);/);
+        expect(popupCss).toMatch(/\.popup-details \.card-body button,\s*\.popup-details \.card-body \.btn \{\s*min-height: 44px;/);
     });
 
     it('reserves the loading score card a row for each rated dimension', () => {

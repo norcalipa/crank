@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {createRoot} from "react-dom/client";
 import CompanyView, {companyInitial, CompanyViewStatus} from './company/CompanyView';
+import {SCORE_SCALE, scoreBarPercent} from './company/CompanyDetails';
 import {CompanyDetailsOrganization, CorrectionSource} from './company/CompanyDetails';
 import {isCompanyId, parseCompanyId} from './company/companyId';
 import EvidenceChips from './evidence/EvidenceChips';
@@ -87,9 +88,6 @@ const commonCoverage = (organizations: Organization[]): string | null => {
 const shortPresetName = (name: string): string => name.replace(/\s+Algorithm$/i, '') || name;
 
 // Company scores run 0-5 (the score thresholds); the bar is that share, clamped.
-const SCORE_SCALE = 5;
-const scoreBarPercent = (score: number): number =>
-    Math.min(100, Math.max(0, (score / SCORE_SCALE) * 100));
 
 
 

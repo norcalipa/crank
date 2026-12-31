@@ -11,7 +11,7 @@ export type CompanyViewStatus = 'loading' | 'ready' | 'not-found' | 'error';
 export const companyInitial = (name: string): string => (name.trim().charAt(0) || '?').toUpperCase();
 
 /** A long joined name ("PricewaterhouseCoopers") may break before an inner capital, not mid-word. */
-const breakableName = (name: string): React.ReactNode => name.split(/(?<=[a-z])(?=[A-Z])/)
+const breakableName = (name: string): React.ReactNode => name.replace(/([a-z])(?=[A-Z])/g, '$1\n').split('\n')
     .map((part, index) => <React.Fragment key={index}>{index > 0 && <wbr/>}{part}</React.Fragment>);
 
 export interface CompanyViewProps {
@@ -91,7 +91,8 @@ const CompanyView: React.FC<CompanyViewProps> = ({
                     {tileName !== undefined && (
                         <span className="organization-tile company-view-tile" aria-hidden="true">{tileName && companyInitial(tileName)}</span>
                     )}
-                    <h2 id="organization-details-title" ref={headingRef} tabIndex={-1}
+                    {/* The label keeps the name whole where the <wbr> would split it in two for a screen reader. */}
+                    <h2 id="organization-details-title" ref={headingRef} tabIndex={-1} aria-label={companyName}
                         className={longName ? 'company-view-name--long' : undefined}>{heading}</h2>
                 </div>
                 <div className="company-view-controls">

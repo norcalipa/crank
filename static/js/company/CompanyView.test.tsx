@@ -1171,6 +1171,13 @@ describe('CompanyView states (issue #486)', () => {
         expect(heading).not.toHaveClass('company-view-name--long');
     });
 
+    test.each(['GitHub (Microsoft)', 'OpenTable (Booking Holdings)'])(
+        'assistive technology hears "%s" whole, not split at the <wbr>', (name) => {
+            view({organization: {...ranked, name}});
+            expect(screen.getByRole('heading', {level: 2})).toHaveAttribute('aria-label', name);
+            expect(screen.getByRole('region', {name})).toBeInTheDocument();
+        });
+
     test.each([[40, false], [41, true]])('a name of %s characters is marked long: %s', (length, long) => {
         view({organization: {...ranked, name: 'n'.repeat(length)}});
         expect(screen.getByRole('heading', {level: 2}).classList.contains('company-view-name--long')).toBe(long);

@@ -5749,10 +5749,13 @@ span.priority-chip-button { cursor: default; }
 }
 
 .company-view .company-view-back:focus-visible,
-.company-view .company-view-details a:focus-visible {
+.company-view .company-view-details a:focus-visible,
+.company-view .card-body .btn:focus-visible {
     outline: 3px solid var(--bs-warning);
     outline-offset: 2px;
+    box-shadow: none;
 }
+
 
 .company-view .company-view-back:hover {
     border-color: var(--bs-primary);
@@ -5964,6 +5967,34 @@ span.priority-chip-button { cursor: default; }
     display: grid;
     gap: .25rem;
     margin-top: .75rem;
+}
+
+/* "Field evidence" in a note: words in a line of text that jump to the evidence. The box keeps the view's
+   44px target, and the negative margins (half of what it has over its 1.5em line) give that height back,
+   so the note is as tall as plain words. */
+.popup-details .card-body .company-view-note-link {
+    position: relative;
+    margin-block: calc(.75em - 22px);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--bs-link-color);
+    font: inherit;
+    text-decoration: underline;
+}
+
+/* The same amber ring, drawn round the words and not the taller box. */
+.popup-details .card-body .company-view-note-link:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+.popup-details .card-body .company-view-note-link:focus-visible::after {
+    content: "";
+    position: absolute;
+    inset: calc(17px - .75em) -5px;
+    border: 3px solid var(--bs-warning);
+    border-radius: 2px;
 }
 
 @container company-view (min-width: 46rem) {

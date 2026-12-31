@@ -91,7 +91,7 @@ export function companyChatUrl(companyId: number): string {
     return `/chat/?company=${companyId}`;
 }
 
-const SCORE_SCALE = 5;
+export const SCORE_SCALE = 5;
 export const scoreBarPercent = (score: number): number => Math.min(100, Math.max(0, (score / SCORE_SCALE) * 100));
 
 const formatRelativeTime = (isoString: string | null): string => {
@@ -224,7 +224,8 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     }, []);
     React.useEffect(() => stopJump, [stopJump]);
 
-    // "View jobs" / "See your fit": the heading takes focus and scrolls into view.
+    // "View jobs", "See your fit" and a note's "Field evidence": the heading takes focus and scrolls into view
+    // (smoothly only where the reader allows motion, by the page's own scroll-behavior).
     const jumpTo = (heading: HTMLHeadingElement | null) => {
         if (!heading) return;
         stopJump();
@@ -290,7 +291,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     // accepted evidence value is that value. Otherwise the grid says so.
     const clip = (text: string, max = 60) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
     const profileFieldBadges = (
-        key: 'funding_round' | 'rto_policy' | 'accelerated_vesting', label: string, shownValue: string | undefined,
+        key: 'funding_round' | 'rto_policy' | 'accelerated_vesting', shownValue: string | undefined,
     ) => {
         // Holds the badge's width so the details do not rewrap when it arrives.
         if (provenanceLoading) {
@@ -311,7 +312,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         return (
             <>
                 {' '}
-                <EvidenceBadge status={conflicted ? 'conflicted' : status} fieldLabel={label}
+                <EvidenceBadge status={conflicted ? 'conflicted' : status} fieldLabel={fieldKeyLabel(key)}
                                lastVerifiedAt={conflicted ? undefined : agreeing?.last_verified_at}/>
             </>
         );
@@ -321,7 +322,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     // notes arrive with the evidence, so they sit under the fact cells, where
     // they move neither the score card nor the actions.
     const sourceNote = (
-        key: 'funding_round' | 'rto_policy' | 'accelerated_vesting', label: string, shownValue: string | undefined,
+        key: 'funding_round' | 'rto_policy' | 'accelerated_vesting', shownValue: string | undefined,
     ) => {
         const row = provenance?.fields?.find(item => item.field_key === key);
         if (!row) return null;
@@ -329,8 +330,12 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         if (row.agrees_with_displayed === true && sameProfileValue) return null;
         const limit = sourceLimitWords(row.value, shownValue, row.scope);
         return (
-            <p className="company-score-note" data-testid={`profile-differs-${key}`}>
-                {label}: {limit ?? `source says “${clip(row.value)}”`} (see Field evidence)
+            <p key={key} className="company-score-note" data-testid={`profile-differs-${key}`}>
+                {fieldKeyLabel(key)}: {limit ?? `source says “${clip(row.value)}”`} (see{' '}
+                <button type="button" className="company-view-note-link"
+                        onClick={() => jumpTo(freshnessHeadingRef.current)}>
+                    Field evidence
+                </button>)
             </p>
         );
     };
@@ -383,9 +388,9 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     const vesting = organization.accelerated_vesting === undefined
         ? undefined : (organization.accelerated_vesting ? 'Yes' : 'No');
     const sourceNotes = [
-        fundingRound && sourceNote('funding_round', 'Funding round', fundingRound),
-        rtoPolicy && sourceNote('rto_policy', 'Office policy', rtoPolicy),
-        vesting && sourceNote('accelerated_vesting', 'Accelerated vesting', vesting),
+        fundingRound && sourceNote('funding_round', fundingRound),
+        rtoPolicy && sourceNote('rto_policy', rtoPolicy),
+        vesting && sourceNote('accelerated_vesting', vesting),
     ];
 
     const scoreRows = displayScores.length > 0
@@ -398,10 +403,10 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
             <div className="popup-details-grid" data-testid="popup-details-grid">
                 <div className="company-view-meta" data-testid="company-view-meta">
                     <ul className="company-view-details" aria-label="Company details">
-                        {fundingRound && detail('funding_round', 'Funding round', 'fa-chart-line', fundingRound,
-                            profileFieldBadges('funding_round', 'Funding Round', fundingRound))}
-                        {rtoPolicy && detail('rto_policy', 'Office policy', 'fa-building', rtoPolicy,
-                            profileFieldBadges('rto_policy', 'RTO Policy', rtoPolicy))}
+                        {fundingRound && detail('funding_round', fieldKeyLabel('funding_round'), 'fa-chart-line', fundingRound,
+                            profileFieldBadges('funding_round', fundingRound))}
+                        {rtoPolicy && detail('rto_policy', fieldKeyLabel('rto_policy'), 'fa-building', rtoPolicy,
+                            profileFieldBadges('rto_policy', rtoPolicy))}
                         {organization.url && detail('url', 'Website', 'fa-link',
                             website
                                 ? <a href={website} target="_blank" rel="noopener noreferrer">{organization.url.replace(/^https:\/\//i, '').replace(/\/$/, '')}</a>
@@ -421,11 +426,11 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                                 <span data-testid="company-rank">Rank {organization.ranking}</span>
                             </div>
                             <div className="company-score-figure">
-                                <span className="organization-score-value">{(organization.avg_score as number).toFixed(2)}</span>
+                                <span className="organization-score-value">{Number(organization.avg_score).toFixed(2)}</span>
                                 <span className="organization-score-max"> / {SCORE_SCALE}</span>
                             </div>
                             <span className="organization-score-bar" aria-hidden="true">
-                                <span style={{width: `${scoreBarPercent(organization.avg_score as number)}%`}}></span>
+                                <span style={{width: `${scoreBarPercent(Number(organization.avg_score))}%`}}></span>
                             </span>
                             {presetName && <p className="company-score-note" data-testid="company-score-preset">{presetName} preset</p>}
                             <p className="company-score-note" data-testid="rating-coverage">
@@ -504,10 +509,10 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                     <dl className="company-view-cells">
                         {vesting && (
                             <div data-testid="company-cell-accelerated_vesting">
-                                <dt>Accelerated Vesting</dt>
+                                <dt>{fieldKeyLabel('accelerated_vesting')}</dt>
                                 <dd>
                                     {vesting}
-                                    {profileFieldBadges('accelerated_vesting', 'Accelerated Vesting', vesting)}
+                                    {profileFieldBadges('accelerated_vesting', vesting)}
                                 </dd>
                             </div>
                         )}

@@ -737,7 +737,7 @@ describe('CompanyDetails: header details, chips and score card (issue #619a)', (
     test('each detail has a decorative icon and a spoken label, and the https prefix is not shown', async () => {
         show(company(1, {url: 'https://company-1.example/', type: 'N'}));
         await loaded();
-        for (const [key, label] of [['funding_round', 'Funding round: '], ['rto_policy', 'Office policy: '],
+        for (const [key, label] of [['funding_round', 'Funding Round: '], ['rto_policy', 'RTO Policy: '],
             ['url', 'Website: ']]) {
             const item = screen.getByTestId(`company-detail-${key}`);
             expect(item.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
@@ -881,5 +881,62 @@ describe('CompanyDetails: header details, chips and score card (issue #619a)', (
         await loaded();
         expect(screen.queryByTestId('company-cell-gives_ratings')).not.toBeInTheDocument();
         expect(screen.queryByTestId('company-cell-accelerated_vesting')).not.toBeInTheDocument();
+    });
+});
+
+describe('CompanyDetails: review round 1 of the top half (issue #619a)', () => {
+    let errorSpy: jest.SpyInstance;
+    let scrollIntoView: jest.Mock;
+
+    beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        scrollIntoView = jest.fn();
+        Element.prototype.scrollIntoView = scrollIntoView;
+    });
+    afterEach(() => errorSpy.mockRestore());
+
+    const show = (organization: CompanyDetailsOrganization) => {
+        mockFetch([
+            ['/scores/', reply([{type__name: 'Culture', avg_score: 4.5}])],
+            ['/provenance/', reply(provenance(1))],
+        ]);
+        return render(<CompanyDetails organization={organization} onAsk={() => {}} onSuggestCorrection={() => {}}/>);
+    };
+
+    test('a fact has one name in the header detail, its badge and its note', async () => {
+        show(company(1));
+        await loaded();
+        const item = screen.getByTestId('company-detail-rto_policy');
+        const [spoken, badgeField] = Array.from(item.querySelectorAll('.visually-hidden')).map(node => node.textContent);
+        expect(spoken).toBe('RTO Policy: ');
+        expect(badgeField).toBe('RTO Policy: ');
+        expect(screen.getByTestId('profile-differs-rto_policy'))
+            .toHaveTextContent('RTO Policy: source says “Remote first” (see Field evidence)');
+    });
+
+    test('"Field evidence" in a note moves focus to the evidence heading and scrolls to it', async () => {
+        show(company(1));
+        await loaded();
+        fireEvent.click(within(screen.getByTestId('profile-differs-rto_policy'))
+            .getByRole('button', {name: 'Field evidence'}));
+        const heading = screen.getByRole('heading', {name: 'Data Freshness & Sources'});
+        expect(heading).toHaveFocus();
+        expect(scrollIntoView).toHaveBeenCalledWith({block: 'start'});
+        expect(scrollIntoView.mock.contexts[0]).toBe(heading);
+    });
+
+    test('the source notes are keyed, so React has nothing to warn about', async () => {
+        show(company(1));
+        await loaded();
+        expect(screen.getByTestId('company-source-notes')).toBeInTheDocument();
+        expect(errorSpy.mock.calls.filter(call => String(call[0]).includes('unique "key" prop'))).toEqual([]);
+    });
+
+    test('a ranked row with a null preset average shows zero, as its rankings row does', async () => {
+        show(company(1, {avg_score: null as unknown as number}));
+        await loaded();
+        const card = screen.getByTestId('popup-details-score-card');
+        expect(card.querySelector('.organization-score-value')).toHaveTextContent('0.00');
+        expect(card.querySelector<HTMLElement>('.organization-score-bar > span')!.style.width).toBe('0%');
     });
 });
