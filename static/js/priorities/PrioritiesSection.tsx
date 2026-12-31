@@ -232,7 +232,10 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
         if (step === 'confirm-reset') {
             confirmHeading.current?.focus();
         } else if (step === 'view' && focusAfter.current) {
-            const target = focusAfter.current === 'reset' ? resetButton.current || editButton.current : editButton.current;
+            // Phones hide the row's Reset (popup.css): focus goes to Edit there.
+            const reset = resetButton.current;
+            const shown = reset && getComputedStyle(reset).display !== 'none';
+            const target = focusAfter.current === 'reset' && shown ? reset : editButton.current;
             focusAfter.current = null;
             // In the panel the row is at the top of the panel's content: focusing it must not scroll the reader up to it.
             target?.focus({preventScroll: variant === 'sidebar'});
@@ -489,6 +492,14 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
                                         return {...d, values};
                                     })}
                                     onReview={() => void startReview()} onCancel={close}/>
+                    {/* Phones only (popup.css): the page's header row has no room for Reset. */}
+                    {!sidebar && snapshot.chips.length > 0 && (
+                        <button type="button" className="btn btn-sm btn-link link-danger priorities-reset-in-editor"
+                                disabled={busy}
+                                onClick={() => { setPrioritiesEditorOpen(null); setStep('confirm-reset'); }}>
+                            Reset priorities
+                        </button>
+                    )}
                 </ScrollRegion>
             </>
         );

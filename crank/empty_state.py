@@ -539,11 +539,10 @@ def derive_state(
         title="No matches for your current requirements",
         message=(
             "Jobs are available, but none meet your saved requirements yet. "
-            "Your active requirements are listed below—edit your "
-            "priorities directly or chat with the assistant to adjust "
-            "them, or explore companies while you decide."
+            "Edit your priorities directly or chat with the assistant to "
+            "adjust them."
         ),
-        actions=["edit_priorities", "chat", "explore_companies", "suggest_company", "help"],
+        actions=["edit_priorities", "chat"],
         refreshing=refreshing,
         active_constraints=_active_constraints(pref_doc),
         inventory=_inventory_facts(

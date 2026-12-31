@@ -340,7 +340,8 @@ describe('JobMatchPanel', () => {
             'a ranked job with the address %p keeps its title as text, without a link (#587)', async (url) => {
                 await renderPanel('ok', { count: 1, rankedJobs: [{...sampleJobMatch, canonical_url: url}] });
                 const jobEl = screen.getByTestId('ranked-job-42');
-                expect(jobEl.querySelector('a')).toBeNull();
+                // The only link left is CRank's own company page.
+                expect(jobEl.querySelector('a:not([href^="/?company="])')).toBeNull();
                 expect(within(jobEl).getByText('Senior Engineer')).toHaveClass('fw-bold');
                 expect(within(jobEl).getByText('Senior Engineer')).not.toHaveClass('job-match-name');
                 expect(jobEl).toHaveTextContent('Acme Corp');
@@ -350,7 +351,8 @@ describe('JobMatchPanel', () => {
             'a ranked company with the address %p keeps its name as text, without a link (#587)', async (url) => {
                 await renderPanel('ok', { count: 1, rankedOrgs: [{...sampleOrgMatch, url}] });
                 const orgEl = screen.getByTestId('ranked-org-7');
-                expect(orgEl.querySelector('a')).toBeNull();
+                expect(orgEl.querySelector('a:not([href^="/?company="])')).toBeNull();
+                expect(within(orgEl).queryByRole('link', {name: /Website/})).toBeNull();
                 expect(within(orgEl).getByText('Acme Corp')).toHaveClass('fw-bold');
                 expect(orgEl).toHaveTextContent('Public');
             });
@@ -484,7 +486,8 @@ describe('JobMatchPanel', () => {
         test('an older server that sends no figure reads as "—" and the list makes no claim about its order', async () => {
             const {priorities_met: _omitted, ...withoutFigure} = sampleOrgMatch;
             await renderPanel('ok', { count: 1, rankedOrgs: [withoutFigure as typeof sampleOrgMatch, {...withoutFigure, organization_id: 8, name: 'Birch Labs'} as typeof sampleOrgMatch] });
-            expect(screen.getByTestId('org-7-priorities-met')).toHaveTextContent('—');
+            expect(screen.getByTestId('shared-org-figures')).toHaveTextContent('Priorities met not available');
+            expect(screen.queryByTestId('org-7-priorities-met')).toBeNull();
             expect(screen.queryByTestId('ranked-org-order-note')).toBeNull();
         });
 
@@ -1034,10 +1037,11 @@ describe('JobMatchPanel combined states (#476)', () => {
         expect(screen.getByTestId('empty-state-partial_coverage')).toBeInTheDocument();
     });
 
-    test('no_matches renders active constraints, inventory facts, and preview', async () => {
+    test('no_matches has one button and a chat link, with inventory facts and preview', async () => {
         await renderPanel('no_matches', {
             statusOverrides: {
-                actions: ['chat', 'explore_companies', 'suggest_company', 'help'],
+                actions: ['edit_priorities', 'chat'],
+                // Still sent by the server; the priorities above the panel already say it.
                 active_constraints: ['Minimum salary 150,000', 'Excluded companies: acme'],
                 inventory: {active_listings: 3, last_success_at: '2026-09-14T10:00:00Z', age_hours: 2.5},
                 relaxation_preview: {
@@ -1048,9 +1052,7 @@ describe('JobMatchPanel combined states (#476)', () => {
             },
         });
         expect(screen.getByTestId('empty-state-no_matches')).toBeInTheDocument();
-        const constraints = screen.getByTestId('active-constraints');
-        expect(constraints).toHaveTextContent('Minimum salary 150,000');
-        expect(constraints).toHaveTextContent('Excluded companies: acme');
+        expect(screen.queryByText(/Minimum salary 150,000/)).toBeNull();
         expect(screen.getByTestId('inventory-facts')).toHaveTextContent('3 active listings checked');
         // Round-1 visual critique: the preview names the concrete dimension
         // and carries an exact bounded count — no vague "about".
@@ -1058,9 +1060,9 @@ describe('JobMatchPanel combined states (#476)', () => {
             'Broadening work location (currently Remote) would surface 4 more listings.',
         );
         expect(screen.getByTestId('relaxation-preview').textContent).not.toContain('about');
-        // The recommended first action is primary; the rest are secondary.
-        expect(screen.getByTestId('action-chat')).toHaveClass('btn-primary');
-        expect(screen.getByTestId('action-explore_companies')).toHaveClass('btn-outline-primary');
+        expect(screen.getByTestId('action-edit_priorities')).toHaveClass('btn-primary');
+        expect(screen.getByTestId('action-chat')).toHaveClass('btn-link');
+        expect(screen.getByTestId('action-chat')).not.toHaveClass('btn-primary');
     });
 
     test('chat action becomes a secondary Focus assistant affordance while the panel is open', async () => {
@@ -1076,7 +1078,7 @@ describe('JobMatchPanel combined states (#476)', () => {
         const chat = screen.getByTestId('action-chat');
         expect(chat).toHaveTextContent('Focus assistant');
         expect(chat).toHaveAccessibleName('Focus assistant');
-        expect(chat).toHaveClass('btn-outline-primary', 'job-match-focus-assistant');
+        expect(chat).toHaveClass('btn-link', 'job-match-focus-assistant');
         expect(chat).not.toHaveClass('btn-primary');
         const help = screen.getByTestId('action-help');
         expect(help).toHaveTextContent('View help');
@@ -1253,8 +1255,8 @@ describe('JobMatchPanel signed-out state (issue #465)', () => {
         render(<JobMatchPanel isAuthenticated={false} signInUrl="/accounts/login/?next=%2Fchat%2F"/>);
 
         expect(screen.getByTestId('job-match-signed-out')).toHaveTextContent(/sign in to see personalized job matches/i);
-        const cta = screen.getByTestId('job-match-sign-in-cta');
-        expect(cta).toHaveAttribute('href', '/accounts/login/?next=%2Fchat%2F');
+        // The page rendered signed out has its own sign-in button (issue #619).
+        expect(screen.queryByTestId('job-match-sign-in-cta')).toBeNull();
         expect(screen.queryByTestId('job-match-loading')).not.toBeInTheDocument();
 
         // Give any (wrongly issued) fetch a tick to fire, then assert it
@@ -1447,12 +1449,13 @@ describe('JobMatchPanel round-3 visual fixes (type hierarchy + grids)', () => {
         expect(buttons.length).toBe(4);
     });
 
-    test('loading spinner carries the emphasised sky/cyan class', () => {
+    test('loading shows one spinner, on the header button, over three row-shaped placeholders', () => {
         (global.fetch as jest.Mock).mockReturnValue(new Promise(() => {}));
         render(<JobMatchPanel/>);
-        const loading = screen.getByTestId('job-match-loading');
-        const spinner = loading.querySelector('svg.job-match-loading-spinner');
-        expect(spinner).not.toBeNull();
+        const panel = screen.getByTestId('job-match-panel');
+        expect(panel.querySelectorAll('svg[data-icon="spinner"]')).toHaveLength(1);
+        expect(panel.querySelectorAll('.job-match-skeleton-row')).toHaveLength(3);
+        expect(screen.getByTestId('job-match-loading')).toHaveTextContent('Loading your match status…');
     });
 
     test('each score figure is a labelled mini-grid cell with tabular value for stable baselines', async () => {
@@ -2738,7 +2741,7 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
         test('a visitor who never signed in sees the existing copy, also after a failed first load of the login page', async () => {
             render(<JobMatchPanel isAuthenticated={false}/>);
             expect(screen.getByTestId('job-match-signed-out')).toHaveTextContent(VISITOR);
-            expect(screen.getByTestId('job-match-sign-in-cta')).toHaveTextContent('Sign in to save your search');
+            expect(screen.queryByTestId('job-match-sign-in-cta')).toBeNull();
             cleanup();
             ranked = redirected;
             render(<JobMatchPanel/>);
@@ -2838,7 +2841,7 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
             // Signed out again by the page: a plain sign-out, not an ended session.
             view.rerender(<JobMatchPanel isAuthenticated={false}/>);
             expect(await screen.findByTestId('job-match-signed-out')).toHaveTextContent(VISITOR);
-            expect(screen.getByTestId('job-match-sign-in-cta')).toHaveTextContent('Sign in to save your search');
+            expect(screen.queryByTestId('job-match-sign-in-cta')).toBeNull();
         });
 
         test('the ended wording is cleared when private state is purged and the hydration says signed out', async () => {
@@ -3184,5 +3187,110 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
             expect(screen.getAllByRole('status').filter((el) => el.classList.contains('alert'))).toHaveLength(1);
             expect(screen.getByTestId('unsupported-notice')).toBeInTheDocument();
         });
+    });
+});
+
+describe('compact match rows (issue #619)', () => {
+    beforeEach(() => {
+        global.fetch = jest.fn();
+    });
+
+    const LONG_TITLE = 'Principal Distributed Systems Reliability Engineer, Observability and Incident Response Platform';
+    const LONG_NAME = 'The Extraordinarily Long Named Cooperative for Applied Infrastructure Research';
+    const job = (id: number, over: Record<string, unknown> = {}) => ({
+        ...sampleJobMatch, listing_id: id, fit_score: 62, company_score: 4.8, coverage: 1, ...over,
+    });
+    const org = (id: number, over: Record<string, unknown> = {}) => ({
+        ...sampleOrgMatch, organization_id: id, priorities_met: {met: 1, counted: 1}, company_score: 4.6, coverage: 1, ...over,
+    });
+
+    test('a figure every row shares is said once, and one that differs stays on the rows', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1), job(2, {company_score: 3.9})]});
+        const shared = screen.getByTestId('shared-job-figures');
+        expect(shared).toHaveTextContent('Every listing: Fit 62.0 / 100 · Requirement coverage 100%');
+        expect(shared).not.toHaveTextContent('Average rating');
+        expect(screen.getByTestId('job-1-company-score')).toHaveTextContent('4.8 / 5');
+        expect(screen.getByTestId('job-2-company-score')).toHaveTextContent('3.9 / 5');
+        expect(screen.queryByTestId('job-1-fit-score')).toBeNull();
+        expect(screen.queryByTestId('job-2-coverage')).toBeNull();
+    });
+
+    test('values that only round alike are not called the same, and each list folds its own', async () => {
+        await renderPanel('ok', {count: 2,
+            rankedJobs: [job(1, {coverage: 0.999}), job(2)],
+            rankedOrgs: [org(7), org(8, {priorities_met: {met: 1, counted: 2}})]});
+        expect(screen.getByTestId('job-1-coverage')).toHaveTextContent('100%');
+        expect(screen.getByTestId('shared-org-figures'))
+            .toHaveTextContent('Every company: Average rating 4.6 / 5 · Requirement coverage 100%');
+        expect(screen.getByTestId('org-7-priorities-met')).toHaveTextContent('1 of 1');
+        expect(screen.getByTestId('org-8-priorities-met')).toHaveTextContent('1 of 2');
+    });
+
+    test('a figure missing on one row only is shown on every row', async () => {
+        await renderPanel('ok', {count: 2, rankedJobs: [job(1), job(2, {company_score: null})]});
+        expect(screen.getByTestId('job-1-company-score')).toHaveTextContent('4.8 / 5');
+        expect(screen.getByTestId('job-2-company-score')).toHaveTextContent('—');
+    });
+
+    test('a single row keeps its own figures', async () => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1)]});
+        expect(screen.queryByTestId('shared-job-figures')).toBeNull();
+        expect(screen.getByTestId('job-1-coverage')).toHaveTextContent('100%');
+    });
+
+    test('rows with every figure shared keep no empty figure list', async () => {
+        await renderPanel('ok', {count: 2, rankedOrgs: [org(7), org(8)]});
+        expect(screen.queryByRole('list', {name: 'Match figures'})).toBeNull();
+    });
+
+    test('company names open CRank’s page, the website is its own safe link, and titles open the posting', async () => {
+        await renderPanel('ok', {count: 2,
+            rankedJobs: [job(1, {title: LONG_TITLE, employer_name: LONG_NAME, organization_id: 31}), job(2, {organization_id: null})],
+            rankedOrgs: [org(31, {name: LONG_NAME, url: 'https://long.example.test'})]});
+        const row = screen.getByTestId('ranked-org-31');
+        expect(within(row).getByRole('link', {name: `View company: ${LONG_NAME}`})).toHaveAttribute('href', '/?company=31');
+        const site = within(row).getByRole('link', {name: `Website of ${LONG_NAME} (opens in a new tab)`});
+        expect(site).toHaveAttribute('href', 'https://long.example.test/');
+        expect(site).toHaveAttribute('rel', 'noopener noreferrer');
+        const first = screen.getByTestId('ranked-job-1');
+        expect(within(first).getByRole('link', {name: `View company: ${LONG_NAME}`})).toHaveAttribute('href', '/?company=31');
+        expect(within(first).getByRole('link', {name: `Open listing for ${LONG_TITLE} (opens in a new tab)`}))
+            .toHaveAttribute('target', '_blank');
+        // No company record: the employer is plain text.
+        expect(within(screen.getByTestId('ranked-job-2')).queryByRole('link', {name: /View company/})).toBeNull();
+        const correction = within(row).getByRole('button', {name: `Suggest a correction for ${LONG_NAME}`});
+        expect(correction).toHaveAttribute('title', 'Suggest a correction');
+    });
+
+    test('the work-mode reason moves into its chip; other reasons and several chips stay', async () => {
+        const requirements = [
+            {path: 'work_location.modes', status: 'match', observed: 'remote', source_kind: 'profile', evidence_status: {state: 'profile', last_verified_at: null, source_domain: null}},
+            {path: 'industry', status: 'mismatch', observed: 'software'},
+            {path: 'funding_stage', status: 'unknown', observed: null},
+        ];
+        await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {rto_policy: 'H', reasons: ['Remote', 'Public company'], requirements})]});
+        const row = screen.getByTestId('ranked-org-7');
+        expect(within(row).getByTestId('requirement-work_location.modes')).toHaveTextContent('✓ Work mode: Remote · • Profile data');
+        expect(within(row).getByTestId('requirement-work_location.modes')).toHaveAccessibleName('Work mode: Remote: match, Profile data');
+        expect(within(row).getByTestId('org-reasons-7')).toHaveTextContent('Public company');
+        expect(within(row).getByTestId('org-reasons-7')).not.toHaveTextContent('Remote');
+        expect(within(row).getAllByRole('listitem').filter((item) => item.hasAttribute('data-status'))).toHaveLength(3);
+    });
+
+    test('a job with neither a fit nor a blended score reads as a dash', async () => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1, {fit_score: null, score: null})]});
+        expect(screen.getByTestId('job-1-fit-score')).toHaveTextContent('—');
+    });
+
+    test('Focus assistant stays a button outside the no-matches state', async () => {
+        openAssistant();
+        await renderPanel('no_preferences', {statusOverrides: {actions: ['edit_priorities', 'chat']}});
+        expect(screen.getByTestId('action-chat')).toHaveClass('btn-outline-primary', 'job-match-focus-assistant');
+        closeAssistant();
+    });
+
+    test('a mode reason with no chip that judges it stays a badge', async () => {
+        await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {rto_policy: 'H', reasons: ['Remote']})]});
+        expect(screen.getByTestId('org-reasons-7')).toHaveTextContent('Remote');
     });
 });

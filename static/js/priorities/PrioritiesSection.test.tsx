@@ -410,6 +410,22 @@ describe('PrioritiesSection', () => {
         await waitFor(() => expect(screen.getByTestId('priorities-undo-error')).toHaveTextContent('nope'));
     });
 
+    test('the editor\'s own Reset (phones) confirms, and Keep returns to Edit when the row\'s Reset is hidden', async () => {
+        mockFetch({'/api/agent/preferences/': () => json(snapshotBody(5, [chip]))});
+        // Phones: popup.css hides the row's Reset.
+        const style = document.createElement('style');
+        style.textContent = '.priorities-reset { display: none; }';
+        document.head.appendChild(style);
+        render(<PrioritiesSection variant="main" authenticated/>);
+        await openEditor();
+        fireEvent.click(document.querySelector('.priorities-reset-in-editor')!);
+        expect(getWorkspaceSnapshot().prioritiesEditorOpenIn).toBeNull();
+        expect(screen.getByText('Reset priorities?')).toHaveFocus();
+        fireEvent.click(screen.getByRole('button', {name: 'Keep priorities'}));
+        await waitFor(() => expect(screen.getByRole('button', {name: 'Edit priorities'})).toHaveFocus());
+        style.remove();
+    });
+
     test('Reset priorities confirms with the contract copy, resets, and offers Undo', async () => {
         const fetchFn = mockFetch({
             '/api/agent/preferences/reset/': () => json({reset: true, revision: 6,

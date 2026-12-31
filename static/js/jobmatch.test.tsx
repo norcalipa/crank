@@ -34,8 +34,9 @@ describe('jobmatch entry (issue #480 / #472 regression)', () => {
     test('a signed-out page shows one sign-in state in the job panel and the priorities copy only, without fetching', async () => {
         mountPage(false);
         await boot();
-        const cta = await screen.findByTestId('job-match-sign-in-cta');
-        expect(cta).toHaveAttribute('href', '/accounts/login/?next=/chat/');
+        // The sign-in button is the page's own, not the panel's (issue #619).
+        expect(await screen.findByTestId('job-match-signed-out')).toBeInTheDocument();
+        expect(screen.queryByTestId('job-match-sign-in-cta')).toBeNull();
         expect(screen.getByTestId('priorities-signed-out')).toHaveTextContent('Sign in to save your priorities.');
         expect(screen.queryByTestId('priorities-section')).not.toBeInTheDocument();
         expect((global as any).fetch).not.toHaveBeenCalled();
@@ -55,6 +56,6 @@ describe('jobmatch entry (issue #480 / #472 regression)', () => {
     test('a page without the priorities mount still renders the job panel', async () => {
         document.body.innerHTML = '<div id="job-match-panel" data-authenticated="false" data-sign-in-url="/login/"></div>';
         await boot();
-        expect(await screen.findByTestId('job-match-sign-in-cta')).toHaveAttribute('href', '/login/');
+        await waitFor(() => expect(screen.getByTestId('job-match-signed-out')).toHaveTextContent('Sign in to see personalized job matches'));
     });
 });

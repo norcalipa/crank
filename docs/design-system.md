@@ -119,6 +119,8 @@ Measured like the budgets above, signed in with job and company matches.
 | --- | --- |
 | Job Search title | "Job Search", one line, 28px/700 at 1440, 1280, 375 and 320 |
 | First job title's text, 375x812, sheet closed | top at or above y=580 |
+| Match row height, desktop (1280 and up), assistant closed | at most **72px**, for a row whose title and company name fit on one line with up to two requirement chips that carry no date. A long name, a third chip or a stale chip (with its last-verified date) makes the row taller; nothing is cut |
+| Matches fully visible, 1440x900, assistant closed | at least **5** |
 | Match panel's left edge | the title's left edge, within 1px (assistant closed) |
 | "Remote" on a remote job or company card, requirement chips aside | printed once |
 | Top of the conversation, sheet open at 375px | at or above y=185 without "Back to results", y=229 with it (over the rankings) |
@@ -126,9 +128,15 @@ Measured like the budgets above, signed in with job and company matches.
 
 | Component | Rule |
 | --- | --- |
-| Match card (`.job-match-card`) | One bordered card per job or company (`#132131`, `#24364b` border). The place line says "Remote" once (`placeLine`), and a match reason that only repeats a word on the place or details line is left out (`unrepeatedReasons`) |
+| Match row (`.job-match-card`) | One compact bordered row per job or company (`#132131`, `#24364b` border): name and place or company facts, reasons and requirement chips, figures, then a 44px icon button for "Suggest a correction" (named and with a tooltip). It restacks on the panel's width (container `job-match`). The match panel fills the page's column, with no width cap |
+| Shared figures | A figure that is identical on every row of a list of two or more is said once beside that list's heading (`Every listing: …`, `Every company: …`), compared on the stored value, not the rounded text. A figure that differs on any row stays on all of them |
+| "Remote" | Said once (`placeLine`); a match reason that repeats a word on the place or details line is left out (`unrepeatedReasons`); a work-mode reason that does not repeat one is shown inside its chip ("Work mode: Remote") |
+| Company names | Open CRank's company page (`/?company=<id>`), as on the rankings, on job and company rows. The company's own site is a separate "Website" link (`safeHttpUrl`). Job titles open the posting |
+| Header | Wide: priorities title, chips and buttons share a line, and so do the timestamp and "What these labels mean". Below 576px the subtitle is hidden (Help says messages are saved to the account and private), Reset priorities moves into the editor, and the match panel draws no box of its own |
+| One action | Signed out, the page's own sign-in button is the only one (the match panel and the docked assistant add none). With no matches, "Edit your priorities" is the button and the assistant is a link |
+| Refresh | While a notice has its own refresh button, the header's is hidden unless it holds focus |
 | Link colour | Links, link buttons and secondary outline buttons in the match panel and assistant replies are `#93c5fd` (hover `#bfdbfe`). No cyan or sky blue |
-| Sheet exit | "Back to results" (or "Back to <Company>") only when the rankings are behind the sheet; on Job Search, Help and Privacy the sheet shows Close instead |
+| Sheet exit | "Back to results" (or "Back to <Company>") only when the rankings are behind the sheet, on one row with Menu; on Job Search the sheet's close button reads "Job matches"; on Help and Privacy it is Close |
 | Sheet Menu (`.assistant-panel-menu`) | Every phone sheet has a 44px Menu button. It closes the sheet, then opens the navigation drawer with focus inside it; closing the drawer returns focus to the Assistant pill and nothing stays inert |
 | Below 360px | Menu, in the top bar and in the sheet, shows its icon alone and keeps its accessible name |
 | "Conversation" heading | Takes focus, draws no box |

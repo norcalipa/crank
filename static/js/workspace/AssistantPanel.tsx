@@ -89,17 +89,33 @@ const AssistantPanel: React.FC<AssistantPanelProps> = ({mode, context, authProps
         clearWorkspaceContext();
         document.getElementById('assistant-panel-title')?.focus();
     };
+    // The top bar is behind the phone sheet, so the sheet carries its own way
+    // to the navigation (issue #619).
+    const menuButton = mode === 'sheet' && (
+        <button type="button" className="btn btn-sm btn-outline-light assistant-panel-control assistant-panel-menu"
+                onClick={onMenu} aria-label="Open navigation menu"
+                data-testid="assistant-menu">
+            <i className="fa-solid fa-bars" aria-hidden="true"></i>
+            <span className="assistant-menu-label" aria-hidden="true">Menu</span>
+        </button>
+    );
+    // On Job Search the sheet lies over the matches: its exit says so.
+    const toMatches = mode === 'sheet' && back === null && !!document.getElementById('job-match-panel');
     return (
         <div className="assistant-panel-inner">
             {/* Sheet mode: Back to results is the FIRST focusable control in
                 the sheet (issue #472 a11y contract), so it renders ahead of
                 the header in DOM order. */}
+            {/* Menu sits beside it, on one row. */}
             {back !== null && (
-                <button type="button" className="btn btn-outline-light assistant-back-to-results"
-                        onClick={closeAssistant} data-testid="assistant-back-to-results">
-                    <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
-                    <span className="assistant-back-label">{back}</span>
-                </button>
+                <div className="assistant-panel-exit-row">
+                    <button type="button" className="btn btn-outline-light assistant-back-to-results"
+                            onClick={closeAssistant} data-testid="assistant-back-to-results">
+                        <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
+                        <span className="assistant-back-label">{back}</span>
+                    </button>
+                    {menuButton}
+                </div>
             )}
             <div className="assistant-panel-header">
                 <div className="assistant-panel-heading">
@@ -129,23 +145,16 @@ const AssistantPanel: React.FC<AssistantPanelProps> = ({mode, context, authProps
                         <i className="fa-solid fa-window-minimize" aria-hidden="true"></i>
                         <span className="assistant-panel-control-label" aria-hidden="true">Minimize</span>
                     </button>
-                    {/* The top bar is behind the phone sheet, so the sheet
-                        carries its own way to the navigation (issue #619). */}
-                    {mode === 'sheet' && (
-                    <button type="button" className="btn btn-sm btn-outline-light assistant-panel-control assistant-panel-menu"
-                            onClick={onMenu} aria-label="Open navigation menu"
-                            data-testid="assistant-menu">
-                        <i className="fa-solid fa-bars" aria-hidden="true"></i>
-                        <span className="assistant-menu-label" aria-hidden="true">Menu</span>
-                    </button>
-                    )}
+                    {back === null && menuButton}
                     {/* Where the sheet shows "Back to results", that is its one exit. */}
                     {back === null && (
-                    <button type="button" className="btn btn-sm btn-outline-light assistant-panel-control assistant-panel-control--close"
-                            onClick={closeAssistant} aria-label="Close assistant"
+                    <button type="button" className={`btn btn-sm btn-outline-light assistant-panel-control assistant-panel-control--close${toMatches ? ' assistant-panel-control--matches' : ''}`}
+                            onClick={closeAssistant} aria-label={toMatches ? 'Back to job matches' : 'Close assistant'}
                             data-testid="assistant-close">
-                        <i className="fa-solid fa-xmark" aria-hidden="true"></i>
-                        <span className="assistant-panel-control-label" aria-hidden="true">Close</span>
+                        <i className={`fa-solid fa-${toMatches ? 'arrow-left' : 'xmark'}`} aria-hidden="true"></i>
+                        {toMatches
+                            ? <span className="assistant-matches-label" aria-hidden="true">Job matches</span>
+                            : <span className="assistant-panel-control-label" aria-hidden="true">Close</span>}
                     </button>
                     )}
                 </div>

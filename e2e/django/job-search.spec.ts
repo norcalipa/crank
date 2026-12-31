@@ -43,7 +43,7 @@ for (const width of [375, 320]) {
         test('one-line title, one "Remote" per job row, and the Assistant pill clear of the edge', async ({page}) => {
             await login(page);
             await page.goto('/chat/');
-            await panel(page).getByRole('button', {name: 'Close assistant'}).click();
+            await panel(page).getByRole('button', {name: 'Back to job matches'}).click();
             const title = page.getByRole('heading', {level: 1});
             await expect(title).toHaveText('Job Search');
             expect(await title.evaluate((h1) => Math.round(h1.getBoundingClientRect().height
@@ -52,7 +52,7 @@ for (const width of [375, 320]) {
             // Requirement chips name the work mode; the rest of the card says "Remote" once.
             expect(await row.locator('small', {hasText: 'Remote'}).count()).toBe(1);
             await expect(row.locator('.badge', {hasText: 'Remote'})).toHaveCount(0);
-            const name = row.locator('.job-match-name');
+            const name = row.locator('.job-match-title');
             await expect(name).toHaveCSS('color', 'rgb(147, 197, 253)');
             // A 44px target whose words, wrapped or not, stay clear of the employer.
             const geometry = await name.evaluate((link) => {
@@ -68,13 +68,14 @@ for (const width of [375, 320]) {
             await expectNoHorizontalOverflow(page);
         });
 
-        for (const path of ['/chat/', '/help/']) {
-            test(`on ${path} the sheet has Close, no Back, and Menu reaches the drawer`, async ({page}) => {
+        // On Job Search the matches are under the sheet, and its exit says so.
+        for (const [path, exit] of [['/chat/', 'Back to job matches'], ['/help/', 'Close assistant']]) {
+            test(`on ${path} the sheet exits with "${exit}", no rankings Back, and Menu reaches the drawer`, async ({page}) => {
                 await login(page);
                 await page.goto(path);
                 await openSheet(page);
                 await expect(page.getByTestId('assistant-back-to-results')).toHaveCount(0);
-                const close = panel(page).getByRole('button', {name: 'Close assistant'});
+                const close = panel(page).getByRole('button', {name: exit});
                 await expect(close).toBeVisible();
                 // The heading keeps focus for screen readers and draws no box.
                 const conversation = panel(page).getByRole('heading', {name: 'Conversation'});
@@ -83,7 +84,7 @@ for (const width of [375, 320]) {
                 await expect(conversation).toHaveCSS('outline-style', 'none');
                 await menuToDrawerAndBack(page);
                 await openSheet(page);
-                await panel(page).getByRole('button', {name: 'Close assistant'}).click();
+                await panel(page).getByRole('button', {name: exit}).click();
                 await expect(panel(page)).toHaveCount(0);
             });
         }

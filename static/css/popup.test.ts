@@ -837,24 +837,24 @@ describe('job-match figures, notices and contained transcript (issue #473 visual
         expect(popupCss).toMatch(/#job-match-panel\s*\{[^}]*container:\s*job-match \/ inline-size/);
     });
 
-    it('puts the figure labels on one shared row and the values on the next', () => {
-        expect(popupCss).toMatch(/#job-match-panel \.job-match-figures\s*\{[^}]*grid-template-rows:\s*auto auto/);
-        expect(popupCss).toMatch(/#job-match-panel \.job-match-figure\s*\{[^}]*grid-row:\s*span 2;[^}]*grid-template-rows:\s*subgrid/);
+    // Compact rows (issue #619) replace the three-column figure grid on purpose.
+    it('lays figures label beside value, and stacks them in equal columns on a wider panel', () => {
+        expect(popupCss).toMatch(/#job-match-panel \.job-match-figure\s*\{\s*display:\s*flex;\s*align-items:\s*baseline/);
         expect(popupCss).toMatch(/#job-match-panel \.job-match-figure-label\s*\{[^}]*overflow-wrap:\s*anywhere/);
-        // No fixed-height label row is left to overprint a three-line label.
-        expect(popupCss).not.toMatch(/\.job-match-figure\s*\{[^}]*grid-template-rows:\s*2rem/);
+        expect(popupCss).toMatch(/@container job-match \(min-width: 34rem\)[\s\S]*?\.job-match-figure\s*\{\s*flex-direction:\s*column;[^}]*width:\s*6rem/);
     });
 
-    it('lists the figures as label / value rows when the panel cannot hold three columns', () => {
-        const narrow = containerBlocks('24rem');
-        expect(narrow).toMatch(/\.job-match-figures\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);[^}]*grid-template-rows:\s*none/);
-        expect(narrow).toMatch(/\.job-match-figure\s*\{[^}]*grid-row:\s*auto;[^}]*align-items:\s*baseline/);
+    it('states the figures\' base rules before the container queries that restack them', () => {
+        const base = popupCss.indexOf('\n#job-match-panel .job-match-figures {');
+        expect(base).toBeGreaterThan(-1);
+        expect(base).toBeLessThan(popupCss.indexOf('@container job-match (min-width: 34rem)'));
     });
 
-    it('gives a wrapped chip qualifier its own line without a leading separator, and stacks the notice', () => {
+    it('keeps a wrapped chip a pill, and stacks the notice on a narrow panel', () => {
         const narrow = containerBlocks('26rem');
-        expect(narrow).toMatch(/\.job-match-chip-qualifier\s*\{\s*flex-basis:\s*100%/);
-        expect(narrow).toMatch(/\.job-match-chip-sep\s*\{\s*display:\s*none/);
+        // The separator travels with the label (JobMatchPanel.tsx), so it is never hidden or given its own line.
+        expect(popupCss).not.toMatch(/\.job-match-chip-qualifier\s*\{\s*flex-basis:\s*100%/);
+        expect(popupCss).not.toMatch(/\.job-match-chip-sep\s*\{\s*display:\s*none/);
         expect(narrow).toMatch(/\.job-match-stale-banner\s*\{[^}]*grid-template-columns:\s*auto minmax\(0, 1fr\);/);
         expect(narrow).toMatch(/\.job-match-stale-refresh\s*\{[^}]*grid-column:\s*2/);
         expect(popupCss).toMatch(/\.job-match-chip \.evidence-badge-profile \.evidence-badge-marker\s*\{\s*display:\s*none/);
@@ -873,13 +873,7 @@ describe('job-match figures, notices and contained transcript (issue #473 visual
         expect(popupCss).toMatch(/\.org-card \.org-card-evidence-label\s*\{[^}]*color:\s*#cbd5e1/);
     });
 
-    it('sits a one-line figure label on its value in the column layout only (visual round 3)', () => {
-        expect(popupCss).toMatch(/#job-match-panel \.job-match-figure-label\s*\{[^}]*align-self:\s*end/);
-        expect(containerBlocks('24rem')).toMatch(/\.job-match-figure-label\s*\{\s*align-self:\s*auto/);
-    });
-
-    it('makes qualified chips full-width rows on narrow panels and bolds the changed qualifier', () => {
-        expect(containerBlocks('26rem')).toMatch(/\.job-match-chip:has\(> \.job-match-chip-qualifier\)\s*\{\s*display:\s*flex/);
+    it('bolds the changed qualifier', () => {
         expect(popupCss).toMatch(/\.job-match-chip--changed \.job-match-chip-qualifier\s*\{\s*font-weight:\s*600/);
     });
 
@@ -1141,18 +1135,35 @@ describe('Job Search and the phone sheet (issue #619)', () => {
         return popupCss.slice(start, popupCss.indexOf('}', start));
     };
 
-    it('starts the match panel at the title\'s left edge', () => {
-        const panel = popupCss.match(/#job-match-panel\s*\{\s*max-width:\s*46rem;[^}]*\}/);
+    it('fills the page column from the title\'s left edge, with no width cap (issue #619 compact rows)', () => {
+        const panel = popupCss.match(/#job-match-panel\s*\{[^}]*container:\s*job-match[^}]*\}/);
         expect(panel).not.toBeNull();
-        expect(panel![0]).not.toMatch(/margin-inline/);
+        expect(panel![0]).not.toMatch(/max-width|margin-inline/);
     });
 
-    it('keeps the match name a 44px target whose negative margins never exceed its padding', () => {
+    it('keeps each name link a 44px target whose padding the layout takes back', () => {
         const name = rule('#job-match-panel .job-match-name');
-        expect(name).toMatch(/min-height:\s*44px/);
-        expect(name).toMatch(/padding-block:\s*\.625rem/);
-        expect(name).toMatch(/margin-block:\s*-\.625rem -\.5rem/);
-        expect(name).toMatch(/line-height:\s*1\.5rem/);
+        expect(name).toMatch(/padding-block:\s*\.625rem;\s*margin-block:\s*-\.625rem;\s*line-height:\s*1\.5rem/);
+        expect(popupCss).toMatch(/:is\(\.job-match-company, \.job-match-website\)\s*\{[^}]*padding-block:\s*0 1\.25rem;\s*margin-block:\s*0 -1\.25rem/);
+        // The title reaches 10px down: the gap before a wrapped second link is as large.
+        expect(popupCss).toMatch(/\.job-match-main\s*\{[^}]*row-gap:\s*\.625rem/);
+    });
+
+    it('lays a match out as one row from 52rem and restacks it on narrower panels', () => {
+        expect(popupCss).toMatch(/@container job-match \(min-width: 52rem\)\s*\{\s*\.job-match-card\s*\{[^}]*grid-template-areas:\s*"main extras figures action"/);
+        expect(popupCss).toMatch(/@container job-match \(max-width: 19rem\)\s*\{\s*\.job-match-card\s*\{[^}]*"extras action"/);
+    });
+
+    it('hides the header refresh only while a notice has its own, and never under focus', () => {
+        expect(popupCss).toMatch(/section:has\(\.job-match-stale-refresh, \.job-match-error-retry\) > \.card-header \[data-testid='job-match-refresh'\]:not\(:focus\)\s*\{\s*visibility:\s*hidden/);
+    });
+
+    it('leaves the docked chat\'s sign-in to the page, outranking the link-button centring rule', () => {
+        expect(popupCss).toMatch(/\.assistant-panel--docked #job-search-chat \[data-testid='signed-out-introduction'\] > :is\(p:first-child, a\) \{\s*display:\s*none/);
+    });
+
+    it('draws no box around the match panel on a phone', () => {
+        expect(popupCss).toMatch(/#job-match-panel > \.card \{ border: 0; background: transparent !important; \}/);
     });
 
     it('uses one link blue in the match panel and assistant replies, with no cyan or sky blue', () => {

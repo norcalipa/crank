@@ -99,18 +99,22 @@ async function generations(page: Page) {
     });
 }
 
-// The result card being read: the first one on screen, and where it sits in
-// the viewport. The notice and the stale box come and go above the list, so
+// The result card being read: the first one that starts in view, below the
+// phone's sticky bar (the panel's own rule; a card mostly above the screen is
+// only the fallback), and where it sits in the viewport. The notice and the stale box come and go above the list, so
 // "nothing moved" is measured on the row, not on scrollY (scroll anchoring
 // hides a push from scrollY in Chrome and does not exist in Safari).
 async function readingRow(page: Page) {
     return page.evaluate(() => {
-        const cards = Array.from(document.querySelectorAll<HTMLElement>(
-            '[data-testid^="ranked-job-"]:not([data-testid="ranked-job-matches"])'));
-        const card = cards.find((c) => {
+        // Job and company rows alike, as the panel holds either.
+        const cards = Array.from(document.querySelectorAll<HTMLElement>('.job-match-card'));
+        const bar = document.querySelector<HTMLElement>('.app-mobile-topbar');
+        const visibleTop = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+        const inView = cards.filter((c) => {
             const rect = c.getBoundingClientRect();
             return rect.bottom > 0 && rect.top < window.innerHeight;
         });
+        const card = inView.find((c) => c.getBoundingClientRect().top >= visibleTop) ?? inView[0];
         return card ? {id: card.dataset.testid!, top: card.getBoundingClientRect().top} : null;
     });
 }
@@ -311,7 +315,12 @@ test.describe('Updated results available (stored results)', () => {
             await page.evaluate(() => { window.fetch = (window as any).__realFetch; });
             await notice.getByRole('button', {name: 'Refresh results'}).dispatchEvent('click');
             await expect(notice).toHaveCount(0);
-            await held();
+            // The notice and the stale box both leave. On a phone they can be taller than what is left
+            // to scroll above the row: the page then stops at its top and the row moves up by the rest.
+            await expect.poll(async () => {
+                const moved = (await rowTop(page, reading.id))! - reading.top;
+                return Math.abs(moved) <= 2 || (moved < 0 && await page.evaluate(() => window.scrollY) === 0);
+            }).toBe(true);
         });
     }
 
@@ -427,7 +436,11 @@ test.describe('Updated results available (stored results)', () => {
 
     test('after a return, with focus inside the panel, only the notice appears', async ({page}) => {
         await open(page);
-        await page.getByTestId('job-match-refresh').focus();
+        // The evidence notice has its own refresh button, so the header's is
+        // hidden here (issue #619): focus a listing link instead.
+        const inside = page.getByTestId('ranked-job-matches').locator('a[target="_blank"]').first();
+        await inside.focus();
+        await expect(inside).toBeFocused();
         await setVisibility(page, 'hidden');
         await page.clock.runFor(5 * 60_000);
         fixture('settle');

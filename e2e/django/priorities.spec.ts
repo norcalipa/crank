@@ -502,10 +502,10 @@ test.describe('collapsed priorities row in the assistant sidebar (issue #480)', 
     }
 
     // `more`: true when the second row is below the fold by more than More's threshold, so More must show; false when both
-    // rows fit; 'sliver' when the row is cut by less than the threshold (375x553: 14px) and there is no More, a known gap
+    // rows fit; 'sliver' when the row is cut by less than the threshold (375x537: 14px) and there is no More, a known gap
     // (the list scrolls to the row; the threshold lives in ReviewChanges.tsx).
     const secondRow: Array<{width: number; height: number; more: boolean | 'sliver'}> = [
-        {width: 320, height: 568, more: true}, {width: 375, height: 553, more: 'sliver'}, {width: 320, height: 640, more: false},
+        {width: 320, height: 552, more: true}, {width: 375, height: 537, more: 'sliver'}, {width: 320, height: 640, more: false},
     ];
     for (const viewport of secondRow) {
         test(`${viewport.width}x${viewport.height}: the review leads to its second row of actions, and the applied card shows what was saved`, async ({page}) => {

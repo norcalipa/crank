@@ -55,7 +55,7 @@ export function JobCard({job}: {job: JobResult}) {
                     className="small d-inline-block mt-1"
                     aria-label={`Open listing for ${job.title} (opens in a new tab)`}
                 >
-                    View listing ↗
+                    View listing<i className="fa-solid fa-arrow-up-right-from-square ms-1" aria-hidden="true"></i>
                 </a>
             )}
         </article>
@@ -141,7 +141,7 @@ export function OrgCard({org}: {org: OrganizationResult}) {
                     rel="noopener noreferrer"
                     aria-label={`Website of ${org.name} (opens in a new tab)`}
                 >
-                    Website <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                    Website<i className="fa-solid fa-arrow-up-right-from-square ms-1" aria-hidden="true"></i>
                 </a>
             )}
             <button

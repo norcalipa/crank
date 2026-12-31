@@ -99,6 +99,18 @@ describe('AssistantPanel', () => {
         expect(screen.queryByTestId('assistant-back-to-results')).not.toBeInTheDocument();
     });
 
+    test('on Job Search the sheet\'s exit is named for the matches behind it (issue #619)', () => {
+        document.querySelectorAll('#organization-list').forEach((element) => element.remove());
+        const matches = document.createElement('div');
+        matches.id = 'job-match-panel';
+        document.body.appendChild(matches);
+        render(<AssistantPanel mode="sheet" context={null}/>);
+        const exit = screen.getByRole('button', {name: 'Back to job matches'});
+        expect(exit).toHaveTextContent('Job matches');
+        expect(exit).toHaveAttribute('data-testid', 'assistant-close');
+        matches.remove();
+    });
+
     describe('the sheet\'s first button over a company view (issue #486)', () => {
         const addView = (id: number) => {
             const view = document.createElement('section');

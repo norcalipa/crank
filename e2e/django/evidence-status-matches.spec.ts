@@ -46,6 +46,8 @@ async function figureRows(page: Page) {
         const hit = (a: typeof inner, b: typeof inner) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
         const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
         return {
+            // Beside each other on a narrow panel: the value starts on its label's line.
+            detached: labels.filter((label, i) => Math.abs(label.b - values[i].b) > 6).length,
             figures: values.length,
             overlaps: labels.filter((label) => values.some((value) => hit(label, value))).length,
             outside: [...labels, ...values].filter((r) => r.l < inner.l - 0.5 || r.r > inner.r + 0.5).length,
@@ -92,14 +94,18 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
             const rows = await figureRows(page);
             expect(rows.length).toBeGreaterThan(0);
             for (const row of rows) {
-                expect(row).toEqual({figures: 3, overlaps: 0, outside: 0, aligned: expect.any(Number)});
-                expect(row.aligned).toBeLessThanOrEqual(1);
+                expect(row).toEqual({
+                    detached: expect.any(Number), figures: 3, overlaps: 0, outside: 0, aligned: expect.any(Number),
+                });
+                // Wide: stacked in equal columns, values on one line. Narrow:
+                // each value beside its label.
+                if (width >= 1280) expect(row.aligned).toBeLessThanOrEqual(1);
+                else expect(row.detached).toBe(0);
             }
-            // On a narrow panel the qualifier wraps to its own line, so the
-            // separator is dropped instead of starting that line.
+            // The separator stays with the label, so it never starts a line.
             const separator = betaChip.locator('.job-match-chip-sep');
-            if (width >= 1280) await expect(separator).toBeVisible();
-            else await expect(separator).toBeHidden();
+            await expect(separator).toBeVisible();
+            expect(await separator.evaluate((sep) => sep.parentElement!.textContent)).toContain('Work mode ·');
 
             // The terms on the cards are defined on this page too.
             const legend = page.getByTestId('job-match-legend');

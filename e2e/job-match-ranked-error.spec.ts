@@ -55,7 +55,7 @@ test('Try again is a padded 44px target that fills the width on mobile only', as
     await expect(body).not.toContainText('Something went wrong');
 });
 
-test('the loading header button uses the inline spinner size and colour, stays inert, and the header is 61px', async ({page}) => {
+test('the loading header button holds the one spinner, stays inert, and the header is 61px', async ({page}) => {
     await page.goto('/e2e/fixtures/job-match-panel.html?state=loading');
     const refresh = page.getByTestId('job-match-refresh');
     await expect(refresh).toHaveAttribute('aria-disabled', 'true');
@@ -64,9 +64,7 @@ test('the loading header button uses the inline spinner size and colour, stays i
     await expect(refresh).toHaveAttribute('aria-busy', 'true');
     await expect(refresh).toHaveCSS('opacity', '1');
     await expect(refresh).toHaveCSS('cursor', 'default');
-    const colour = await refresh.locator('svg').evaluate((el) => getComputedStyle(el).color);
-    const inline = await page.locator('.job-match-loading-spinner').evaluate((el) => getComputedStyle(el).color);
-    expect(colour).toBe(inline);
+    await expect(page.locator('.crank-icon-spin')).toHaveCount(1);
     // Computed size (a spinning svg's bounding box is its rotated extent).
     await expect(refresh.locator('svg')).toHaveCSS('width', '16px');
     await expect(refresh.locator('svg')).toHaveCSS('height', '16px');
@@ -91,6 +89,11 @@ test('the header refresh button keeps keyboard focus while a failing retry loads
     await expect(page.getByTestId('job-match-error')).toBeVisible();
     const release = await holdReads(page);
     const refresh = page.getByTestId('job-match-refresh');
+    // The error card has its own button, so the header's is out of the way
+    // (issue #619) until a read is under way and it is focused.
+    await expect(refresh).toBeHidden();
+    await page.getByRole('button', {name: 'Try again'}).click();
+    await expect(page.getByTestId('job-match-loading')).toBeVisible();
     await refresh.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('job-match-loading')).toBeVisible();
