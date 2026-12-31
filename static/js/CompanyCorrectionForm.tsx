@@ -2,12 +2,13 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
 import {createPortal} from 'react-dom';
+import {restoreDialogFocus} from './dialogFocus';
 import EvidenceBadge from './evidence/EvidenceBadge';
 import {CORRECTABLE_FIELD_LABELS, fieldKeyLabel, formatEvidenceDate} from './labels';
 import {lockBackground, unlockBackground} from './modalIsolation';
 import {getCachedProvenance, setCachedProvenance} from './provenanceCache';
 import {COMPANY_CORRECTION_SAVED_EVENT} from './company/useCompanyData';
-import {COMPANY_OPEN_EVENT} from './suggestCompany/controller';
+import {COMPANY_OPEN_EVENT, getSuggestCompanyPurgeCount} from './suggestCompany/controller';
 import {getWorkspaceSnapshot, openAssistant} from './workspace/store';
 import type {SuggestCompanyContext} from './suggestCompany/controller';
 
@@ -200,10 +201,15 @@ const CompanyCorrectionForm: React.FC<CompanyCorrectionFormProps> = ({context, o
         const openerIndex = openerTestId
             ? Array.from(document.querySelectorAll(`[data-testid="${openerTestId}"]`)).indexOf(opener!)
             : -1;
+        const purgeCount = getSuggestCompanyPurgeCount();
+        const dialog = dialogRef.current;
         lockBackground();
         return () => {
             unlockBackground();
-            if (sheetWasOpen && getWorkspaceSnapshot().visibility === 'closed') {
+            // Closed by a sign-out or account switch (issue #626): that also
+            // closed the assistant, and it is not brought back.
+            const purged = getSuggestCompanyPurgeCount() !== purgeCount;
+            if (!purged && sheetWasOpen && getWorkspaceSnapshot().visibility === 'closed') {
                 openAssistant();
                 if (openerTestId) {
                     let frames = 0;
@@ -229,12 +235,10 @@ const CompanyCorrectionForm: React.FC<CompanyCorrectionFormProps> = ({context, o
             const fallback = Array.from(document.querySelectorAll<HTMLElement>(
                 `[data-organization-id="${organizationId}"]`
             )).find((element) => element.getBoundingClientRect().height > 0) ?? null;
+            // An account change removes the opener, sometimes only after
+            // several frames, so it is not aimed for (issue #626).
             const target = opener && opener.isConnected ? opener : fallback;
-            if (target) {
-                target.focus();
-            } else if (document.activeElement instanceof HTMLElement) {
-                document.activeElement.blur();
-            }
+            restoreDialogFocus(purged ? null : target, dialog);
         };
     }, [organizationId]);
 
