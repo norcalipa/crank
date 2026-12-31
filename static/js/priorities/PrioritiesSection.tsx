@@ -97,7 +97,11 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
     const writes = React.useRef(new Set<AbortController>());
     const seeded = React.useRef<unknown>(null);
     const appliedRef = React.useRef<unknown>(null);
-    const focusAfter = React.useRef<'edit' | 'reset' | null>(null);
+    const focusAfter = React.useRef<'edit' | 'reset' | 'editor-reset' | null>(null);
+    // Reset pressed inside the editor (phones): leaving the prompt goes back to the draft.
+    const resetFromEditor = React.useRef(false);
+    const resumeDraft = React.useRef(false);
+    const editorResetButton = React.useRef<HTMLButtonElement>(null);
     const editButton = React.useRef<HTMLButtonElement>(null);
     const resetButton = React.useRef<HTMLButtonElement>(null);
     const confirmHeading = React.useRef<HTMLParagraphElement>(null);
@@ -146,6 +150,7 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
         writes.current.clear();
         revisionRef.current = null;
         seeded.current = null;
+        resumeDraft.current = false;
         setSnapshot(null);
         setStep('view');
         setDraft(emptyDraft());
@@ -205,7 +210,11 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
     React.useEffect(() => {
         const newSeed = !!editorSeed && editorSeed !== seeded.current;
         const working = step === 'edit' || step === 'review';
-        if (hostsEditor && snapshot && (!working || newSeed)) {
+        if (hostsEditor && snapshot && resumeDraft.current) {
+            // Back from the reset prompt: the draft is as it was left.
+            resumeDraft.current = false;
+            setStep('edit');
+        } else if (hostsEditor && snapshot && (!working || newSeed)) {
             // A seed (the assistant's proposal) fills the editor instead of the saved values. Asking to edit from the
             // applied summary or the reset prompt leaves that step; a seed arriving while editing or reviewing merges
             // into the draft, so typed values the proposal does not touch are kept.
@@ -239,6 +248,9 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
             focusAfter.current = null;
             // In the panel the row is at the top of the panel's content: focusing it must not scroll the reader up to it.
             target?.focus({preventScroll: variant === 'sidebar'});
+        } else if (step === 'edit' && focusAfter.current === 'editor-reset') {
+            focusAfter.current = null;
+            editorResetButton.current?.focus();
         }
     }, [step, variant]);
 
@@ -397,6 +409,18 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
         }
     };
 
+    // Back from the reset prompt, to where Reset was pressed: the editor keeps its draft.
+    const leaveReset = () => {
+        if (resetFromEditor.current) {
+            focusAfter.current = 'editor-reset';
+            resumeDraft.current = true;
+            setPrioritiesEditorOpen(variant);
+        } else {
+            focusAfter.current = 'reset';
+            setStep('view');
+        }
+    };
+
     const reset = async () => {
         if (!snapshot || busy) return;
         const write = beginWrite();
@@ -414,8 +438,7 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
             setFormError(failure?.stale
                 ? 'Your priorities changed elsewhere. Reload to see the latest, then try again.'
                 : (failure?.message || 'Could not reset priorities. Try again.'));
-            focusAfter.current = 'reset';
-            setStep('view');
+            leaveReset();
             if (failure?.stale) void load();
         } finally {
             if (write.live()) setBusy(false);
@@ -495,8 +518,8 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
                     {/* Phones only (popup.css): the page's header row has no room for Reset. */}
                     {!sidebar && snapshot.chips.length > 0 && (
                         <button type="button" className="btn btn-sm btn-link link-danger priorities-reset-in-editor"
-                                disabled={busy}
-                                onClick={() => { setPrioritiesEditorOpen(null); setStep('confirm-reset'); }}>
+                                disabled={busy} ref={editorResetButton}
+                                onClick={() => { resetFromEditor.current = true; setPrioritiesEditorOpen(null); setStep('confirm-reset'); }}>
                             Reset priorities
                         </button>
                     )}
@@ -535,7 +558,7 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
                         {busy ? 'Resetting…' : 'Reset priorities'}
                     </button>
                     <button type="button" className="btn btn-sm btn-outline-light"
-                            onClick={() => { focusAfter.current = 'reset'; setStep('view'); }} disabled={busy}>Keep priorities</button>
+                            onClick={leaveReset} disabled={busy}>Keep priorities</button>
                 </div>
             </div>,
         );
@@ -549,7 +572,7 @@ const PrioritiesSection: React.FC<Props> = ({variant, authenticated}) => {
         );
         const resetAction = (
             <button type="button" className="btn btn-sm btn-link link-danger priorities-reset" ref={resetButton}
-                    onClick={() => setStep('confirm-reset')}>Reset priorities</button>
+                    onClick={() => { resetFromEditor.current = false; setStep('confirm-reset'); }}>Reset priorities</button>
         );
         if (sidebar) {
             // One row: a disclosure with the summary, and Edit beside it (never nested in it).

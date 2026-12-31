@@ -40,19 +40,17 @@ _DEFAULT_PAGE_SIZE = 20
 _MAX_PAGE_SIZE = 100
 
 
-def _salary_currencies(user, listing_ids):
+def _salary_currencies(listing_ids):
     """``{listing id: currency}`` for the salary amounts in a ranked answer.
 
-    A listing's own currency is what its amount is in, whatever the reader has
-    saved since a stored result was computed. A listing that states none was
-    matched in the reader's currency, so that is shown (issue #619).
+    Only what the listing itself states. A listing that states none gets none,
+    so no currency is claimed for its amounts: neither the reader's preference
+    nor a default says what the source meant (issue #619).
     """
     if not listing_ids:
         return {}
-    preference = UserPreference.objects.filter(user=user).first()
-    own = (preference.preferences.get("compensation") or {}).get("currency") if preference else None
     stated = JobListing.all_objects.filter(pk__in=listing_ids).values_list("pk", "compensation_currency")
-    return {pk: (currency or own or "USD").upper() for pk, currency in stated}
+    return {pk: currency.upper() for pk, currency in stated if currency}
 
 
 def _organization_payload(organization):
@@ -587,7 +585,7 @@ def job_match_ranked(request):
 
     job_results = match_jobs(request.user, limit=limit)
     org_results = match_organizations(request.user, limit=limit)
-    currencies = _salary_currencies(request.user, [r.listing_id for r in job_results])
+    currencies = _salary_currencies([r.listing_id for r in job_results])
     # Read-time evidence status for every requirement, one bulk query (#473).
     annotated = company_evidence.annotate_requirement_evidence(
         [r.requirements for r in job_results] + [r.requirements for r in org_results]

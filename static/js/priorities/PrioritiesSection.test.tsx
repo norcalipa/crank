@@ -410,20 +410,48 @@ describe('PrioritiesSection', () => {
         await waitFor(() => expect(screen.getByTestId('priorities-undo-error')).toHaveTextContent('nope'));
     });
 
-    test('the editor\'s own Reset (phones) confirms, and Keep returns to Edit when the row\'s Reset is hidden', async () => {
+    test('Keep priorities after the editor\'s Reset returns to the editor with the draft', async () => {
         mockFetch({'/api/agent/preferences/': () => json(snapshotBody(5, [chip]))});
-        // Phones: popup.css hides the row's Reset.
-        const style = document.createElement('style');
-        style.textContent = '.priorities-reset { display: none; }';
-        document.head.appendChild(style);
+        render(<PrioritiesSection variant="main" authenticated/>);
+        const form = await openEditor();
+        fireEvent.change(within(form).getByLabelText('Minimum base salary'), {target: {value: '150000'}});
+        fireEvent.click(document.querySelector('.priorities-reset-in-editor')!);
+        fireEvent.click(screen.getByRole('button', {name: 'Keep priorities'}));
+        const again = await screen.findByRole('form', {name: 'Edit priorities'});
+        expect(within(again).getByLabelText('Minimum base salary')).toHaveValue(150000);
+        expect(getWorkspaceSnapshot().prioritiesEditorOpenIn).toBe('main');
+        expect(document.querySelector('.priorities-reset-in-editor')).toHaveFocus();
+    });
+
+    test('Keep priorities still reopens the editor when nothing is left to reset', async () => {
+        let chips = [chip];
+        let revision = 5;
+        mockFetch({'/api/agent/preferences/': () => json(snapshotBody(revision, chips))});
         render(<PrioritiesSection variant="main" authenticated/>);
         await openEditor();
         fireEvent.click(document.querySelector('.priorities-reset-in-editor')!);
-        expect(getWorkspaceSnapshot().prioritiesEditorOpenIn).toBeNull();
-        expect(screen.getByText('Reset priorities?')).toHaveFocus();
+        // Emptied elsewhere while the prompt is up: the editor has no Reset to focus.
+        chips = [];
+        revision = 6;
+        await act(async () => { setPrioritiesRevision(6); });
         fireEvent.click(screen.getByRole('button', {name: 'Keep priorities'}));
-        await waitFor(() => expect(screen.getByRole('button', {name: 'Edit priorities'})).toHaveFocus());
-        style.remove();
+        expect(await screen.findByRole('form', {name: 'Edit priorities'})).toBeInTheDocument();
+        expect(document.querySelector('.priorities-reset-in-editor')).toBeNull();
+    });
+
+    test('a reset that fails from the editor returns there with the draft and says why', async () => {
+        mockFetch({
+            '/api/agent/preferences/reset/': () => json({error: {type: 'server', message: 'nope'}}, 500),
+            '/api/agent/preferences/': () => json(snapshotBody(5, [chip])),
+        });
+        render(<PrioritiesSection variant="main" authenticated/>);
+        const form = await openEditor();
+        fireEvent.change(within(form).getByLabelText('Minimum base salary'), {target: {value: '150000'}});
+        fireEvent.click(document.querySelector('.priorities-reset-in-editor')!);
+        fireEvent.click(screen.getByRole('button', {name: 'Reset priorities'}));
+        const again = await screen.findByRole('form', {name: 'Edit priorities'});
+        expect(within(again).getByLabelText('Minimum base salary')).toHaveValue(150000);
+        expect(again).toHaveTextContent('nope');
     });
 
     test('Reset priorities confirms with the contract copy, resets, and offers Undo', async () => {

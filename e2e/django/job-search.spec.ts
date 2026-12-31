@@ -124,7 +124,7 @@ test('with four saved priorities and stale facts, rows stay compact and matches 
     ];
     const jobs = Array.from({length: 8}, (_, i) => ({
         listing_id: 9000 + i, title: 'Staff Software Engineer, Machine Learning Infrastructure',
-        employer_name: 'Levelpath', organization_id: null, organization_name: 'Levelpath',
+        employer_name: 'Levelpath', organization_id: 100 + i, organization_name: 'Levelpath',
         canonical_url: 'https://jobs.example.test/role', location_text: 'San Francisco, CA; Remote (United States)',
         is_remote: true, score: 80 - i, fit_score: 80 - i, company_score: 4, coverage: 1, currency: 'USD',
         reasons: [], requirements,

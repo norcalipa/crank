@@ -2064,9 +2064,10 @@ describe('JobMatchPanel quiet refresh and truthful states (issue #485)', () => {
         await showResults();
         const card = screen.getByTestId('ranked-job-42');
         const legend = screen.getByTestId('job-match-legend') as HTMLDetailsElement;
-        legend.open = true;
         const button = screen.getByTestId('job-match-refresh');
         button.focus();
+        // Opened after: focus moving to another control closes it (issue #619).
+        legend.open = true;
         let release!: () => void;
         const gate = new Promise<void>((resolve) => { release = resolve; });
         const original = ranked;
@@ -3389,5 +3390,69 @@ describe('compact match rows (issue #619)', () => {
     test('a mode reason with no chip that judges it stays a badge', async () => {
         await renderPanel('ok', {count: 1, rankedOrgs: [org(7, {rto_policy: 'H', reasons: ['Remote']})]});
         expect(screen.getByTestId('org-reasons-7')).toHaveTextContent('Remote');
+    });
+
+    // A matched place arrives lower-cased and without punctuation; the server
+    // finds it by substring (review and visual round, issue #619).
+    test.each([
+        ['austin tx', 'Austin, TX', 'Austin, TX'],
+        ['são paulo', 'São Paulo, Brazil', 'São Paulo'],
+        ['zürich', 'Zürich, Switzerland', 'Zürich'],
+        ['goa', 'Panaji, Goa, India', 'Goa'],
+        ['us', 'Austin, TX, US', 'US'],
+        ['united states', 'Remote (United States)', 'United States'],
+        // The same words where the listing does not hold them.
+        ['austin tx', 'Remote', 'Austin Tx'],
+        ['são paulo', '', 'São Paulo'],
+        ['zürich', '', 'Zürich'],
+        ['goa', '', 'Goa'],
+        ['us', 'Austin, TX', 'US'],
+        ['united states', '', 'United States'],
+        // Never read out of the middle of a word.
+        ['us', 'Houston, TX', 'US'],
+        ['goa', 'Goat Rock, CA', 'Goa'],
+        ['winston-salem', '', 'Winston-Salem'],
+        ['washington d c', 'Washington, D.C.', 'Washington, D.C'],
+    ])('a place chip for %p beside %p reads %p', async (observed, written, shown) => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1, {
+            location_text: written,
+            requirements: [{path: 'geography.regions', status: 'match', observed}],
+        })]});
+        const chip = screen.getByTestId('requirement-geography.regions');
+        expect(chip.textContent?.replace(/^. /, '')).toBe(shown);
+        expect(chip).toHaveAccessibleName(`Region: ${shown}: match`);
+    });
+
+    test('the open labels panel closes on Escape, and when focus or a press goes elsewhere', async () => {
+        await renderPanel('ok', {count: 1, rankedJobs: [job(1)]});
+        const legend = screen.getByTestId('job-match-legend') as HTMLDetailsElement;
+        const link = within(legend).getByText('What these labels mean');
+        const elsewhere = screen.getByTestId('job-match-refresh');
+        const open = () => { legend.open = true; };
+
+        open();
+        // Inside it: neither focus nor a press closes it, and other keys do nothing.
+        fireEvent.focusIn(link);
+        fireEvent.pointerDown(within(legend).getByText('Requirement chips'));
+        // Where that press leaves focus on the page: on an ancestor of the panel.
+        fireEvent.focusIn(document.body);
+        fireEvent.keyDown(link, {key: 'a'});
+        expect(legend.open).toBe(true);
+        fireEvent.keyDown(document.body, {key: 'Escape'});
+        expect(legend.open).toBe(false);
+        expect(link).toHaveFocus();
+
+        open();
+        fireEvent.focusIn(elsewhere);
+        expect(legend.open).toBe(false);
+
+        open();
+        fireEvent.pointerDown(document.body);
+        expect(legend.open).toBe(false);
+
+        // Closed, Escape takes focus from nobody.
+        elsewhere.focus();
+        fireEvent.keyDown(elsewhere, {key: 'Escape'});
+        expect(elsewhere).toHaveFocus();
     });
 });

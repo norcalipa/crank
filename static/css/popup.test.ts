@@ -1163,7 +1163,7 @@ describe('Job Search and the phone sheet (issue #619)', () => {
     });
 
     it('hides the header refresh only while a notice has its own, and never under focus', () => {
-        expect(popupCss).toMatch(/section:has\(\.job-match-stale-refresh, \.job-match-error-retry\) > \.card-header \[data-testid='job-match-refresh'\]:not\(:focus\)\s*\{\s*visibility:\s*hidden/);
+        expect(popupCss).toMatch(/section:has\(\.job-match-stale-refresh, \.job-match-error-retry\):not\(:has\(\[data-recheck='failed'\], \[data-recheck='limited'\]\)\) > \.card-header \[data-testid='job-match-refresh'\]:not\(:focus\)\s*\{\s*visibility:\s*hidden/);
     });
 
     it('leaves the docked or drawer chat\'s sign-in to the page, outranking the link-button centring rule', () => {

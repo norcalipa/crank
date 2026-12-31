@@ -235,6 +235,14 @@ const PANEL_PER_JOB_ORGS = [
     {...PANEL_TIED_ORGS[1], score: 0.0, fit_score: 0.0, priorities_met: null, coverage: 0.0, requirements: PANEL_PER_JOB_REQUIREMENTS},
 ];
 
+// A stored outcome whose fact was replaced (issue #619): the "Evidence changed"
+// notice, whose own refresh asks for a re-check.
+const PANEL_REPLACED_JOBS = PANEL_RANKED_JOBS.slice(0, 1).map((job) => ({
+    ...job,
+    requirements: [{path: 'work_location.modes', status: 'match', observed: 'remote',
+        evidence_status: {state: 'superseded', last_verified_at: null, source_domain: null}}],
+}));
+
 function stubPanelApis(stateKey: string): void {
     if (stateKey === 'loading') {
         // Never resolves: the panel stays in its loading skeleton for screenshots.
@@ -248,6 +256,24 @@ function stubPanelApis(stateKey: string): void {
                 headers: {'Content-Type': 'application/json'},
             }),
         )) as typeof fetch;
+        return;
+    }
+    if (stateKey === 'evidence_changed') {
+        // The re-check is refused: `&recheck=limited` as too soon, else it fails.
+        const limited = new URLSearchParams(window.location.search).get('recheck') === 'limited';
+        window.fetch = ((input: RequestInfo | URL): Promise<Response> => {
+            const url = typeof input === 'string' ? input : input.toString();
+            const refused = url.includes('/api/job-matches/refresh/');
+            const body = refused ? {error: 'refused'}
+                : url.includes('/api/job-matches/status/') ? PANEL_STATUS_PAYLOADS.healthy
+                    : url.includes('/api/job-matches/ranked/') ? {job_matches: PANEL_REPLACED_JOBS, organization_matches: []}
+                        : url.includes('/api/job-matches/revision/') ? {result_generation: null, poll_after_seconds: null}
+                            : {count: 1, next: null, previous: null, results: []};
+            return Promise.resolve(new Response(JSON.stringify(body), {
+                status: refused ? (limited ? 429 : 500) : 200,
+                headers: {'Content-Type': 'application/json'},
+            }));
+        }) as typeof fetch;
         return;
     }
     if (stateKey === 'ranked_unavailable') {
@@ -285,8 +311,13 @@ function stubPanelApis(stateKey: string): void {
         || stateKey === 'org_per_job_only'
     );
     const isStale = stateKey === 'stale';
-    window.fetch = ((input: RequestInfo | URL): Promise<Response> => {
+    const network = window.fetch.bind(window);
+    window.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
         const url = typeof input === 'string' ? input : input.toString();
+        // `&beside=1`: the spec routes what the sections beside the panel ask.
+        if (url.includes('/api/agent/') && new URLSearchParams(window.location.search).get('beside')) {
+            return network(input, init);
+        }
         const json = (payload: unknown) => Promise.resolve(new Response(
             JSON.stringify(payload),
             {status: 200, headers: {'Content-Type': 'application/json'}},

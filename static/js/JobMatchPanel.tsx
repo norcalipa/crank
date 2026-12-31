@@ -695,8 +695,8 @@ function RowFigures({figures, shared, scope}: {figures: Figure[]; shared: Figure
 /** Reason badges and requirement chips share one cell of the row. Every reason
  * restates a matched requirement, so a row with chips prints no badges: the
  * chip carries the value (issue #619). */
-function RowExtras({testid, reasons, requirements, currency, canRecheck}: {
-    testid: string; reasons: string[]; requirements?: RequirementOutcome[]; currency?: string; canRecheck: boolean;
+function RowExtras({testid, reasons, requirements, currency, place, canRecheck}: {
+    testid: string; reasons: string[]; requirements?: RequirementOutcome[]; currency?: string; place?: string; canRecheck: boolean;
 }) {
     const badges = requirements?.length ? [] : reasons;
     // A priority a company is never checked for is named once above the list
@@ -712,7 +712,7 @@ function RowExtras({testid, reasons, requirements, currency, canRecheck}: {
                     ))}
                 </div>
             )}
-            <RequirementChips requirements={chips} currency={currency} canRecheck={canRecheck} />
+            <RequirementChips requirements={chips} currency={currency} place={place} canRecheck={canRecheck} />
         </div>
     );
 }
@@ -795,19 +795,34 @@ function chipQualifier(req: RequirementOutcome): {node: React.ReactNode; spoken:
     };
 }
 
-const titleCase = (text: string): string => text.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+// Only the first letter after a space or a hyphen: "são paulo" is "São Paulo".
+const titleCase = (text: string): string => text.replace(/(^|[\s-])(\S)/g, (_, gap, c) => gap + c.toUpperCase());
 
-// A matched country or region arrives lower-cased: "us" reads "US".
-const placeName = (text: string): string => (text.length <= 3 ? text.toUpperCase() : titleCase(text));
+const PLACE_CODES = ['us', 'usa', 'uk', 'uae', 'eu'];
+// What can stand between words: ASCII spaces and punctuation, the middle dot,
+// general and CJK punctuation. (Accented letters are none of these.)
+const BETWEEN_WORDS = '[\\s!-/:-@\\[-`{-~\\u00b7\\u2010-\\u2027\\u3000-\\u303f]';
+
+// A matched country or region arrives lower-cased and without punctuation
+// ("austin tx"): it is shown as the listing writes it ("Austin, TX"). Only whole
+// words count, so "us" is not read out of "Austin". Where the listing does not
+// hold it, a known code is upper-cased and anything else is title-cased.
+const placeName = (text: string, written: string): string => {
+    const words = text.split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const found = written.normalize('NFKC').match(new RegExp(
+        `(^|${BETWEEN_WORDS})(${words.join(`${BETWEEN_WORDS}+`)})(?=$|${BETWEEN_WORDS})`, 'i'));
+    if (found) return found[2];
+    return PLACE_CODES.indexOf(text) >= 0 ? text.toUpperCase() : titleCase(text);
+};
 
 const WORK_MODE: Record<string, string> = {remote: 'Remote', hybrid: 'Hybrid', 'in-office': 'In-office'};
 
 /** What a chip says after its mark, and its full name for assistive technology:
  * the decided value where it speaks for itself, with the priority's name kept
- * in the spoken form (issue #619). `currency` is the reader's (or the listing's
- * own, which a match shares); an older server sends none, and no symbol is
- * guessed. */
-function chipWords(req: RequirementOutcome, currency?: string): {text: string; name: string} {
+ * in the spoken form (issue #619). `currency` is the listing's own; when it
+ * states none, or an older server sends none, no symbol is guessed. `place` is
+ * the listing's own place text. */
+function chipWords(req: RequirementOutcome, currency?: string, place = ''): {text: string; name: string} {
     const label = requirementLabel(req.path);
     const seen = req.observed;
     const plain = {text: label, name: label};
@@ -833,7 +848,7 @@ function chipWords(req: RequirementOutcome, currency?: string): {text: string; n
         case 'work_location.countries':
         case 'geography.regions':
             // A mismatch carries the listing's whole place text, already on the row.
-            return match ? alone(placeName(value)) : plain;
+            return match ? alone(placeName(value, place)) : plain;
         case 'funding_stage': {
             // A stored stage is a letter code; anything else is words already.
             const stage = value.length === 1 ? fundingRoundLabel(value.toUpperCase()) : titleCase(value);
@@ -849,8 +864,8 @@ function chipWords(req: RequirementOutcome, currency?: string): {text: string; n
 
 /** Per-requirement chips in three visually distinct, non-color-duplicated
  * states, each qualified by the read-time status of the fact behind it. */
-function RequirementChips({requirements, currency, canRecheck}: {
-    requirements?: RequirementOutcome[]; currency?: string; canRecheck: boolean;
+function RequirementChips({requirements, currency, place, canRecheck}: {
+    requirements?: RequirementOutcome[]; currency?: string; place?: string; canRecheck: boolean;
 }) {
     if (!requirements || requirements.length === 0) {
         return null;
@@ -883,7 +898,7 @@ function RequirementChips({requirements, currency, canRecheck}: {
                 }
                 const meta = REQUIREMENT_STATUS_META[req.status] || REQUIREMENT_STATUS_META.unknown;
                 const qualifier = chipQualifier(req);
-                const words = chipWords(req, currency);
+                const words = chipWords(req, currency, place);
                 return (
                     <span key={idx} role="listitem"
                           className={`${meta.className}${qualifier?.unverified ? ' job-match-chip--unverified' : ''} small fw-normal`}
@@ -1037,9 +1052,39 @@ const LEGEND_WHERE: Record<string, string> = {
 };
 
 function MatchLegend() {
+    const box = React.useRef<HTMLDetailsElement>(null);
+    const link = React.useRef<HTMLElement>(null);
+    React.useEffect(() => {
+        // Open, it lies over the list and would hide a focused link behind it.
+        const details = box.current!;
+        const summary = link.current!;
+        const close = () => { details.open = false; };
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || !details.open) return;
+            close();
+            summary.focus();
+        };
+        // Focus or a press anywhere else. A press on the definitions' own text
+        // focuses the nearest focusable ancestor (<main tabindex="-1">), so
+        // focus on something that holds the panel has not left it.
+        const onElsewhere = (event: Event) => {
+            const target = event.target as Node;
+            if (!details.open || details.contains(target)) return;
+            if (event.type === 'focusin' && target.contains(details)) return;
+            close();
+        };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('focusin', onElsewhere);
+        document.addEventListener('pointerdown', onElsewhere);
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('focusin', onElsewhere);
+            document.removeEventListener('pointerdown', onElsewhere);
+        };
+    }, []);
     return (
-        <details className="how-ranking-works how-ranking-works--inline job-match-legend" data-testid="job-match-legend">
-            <summary className="how-ranking-works-summary">What these labels mean</summary>
+        <details ref={box} className="how-ranking-works how-ranking-works--inline job-match-legend" data-testid="job-match-legend">
+            <summary ref={link} className="how-ranking-works-summary">What these labels mean</summary>
             <div className="how-ranking-works-content">
                 <dl className="ranking-definitions mb-0">
                     {[MATCH_TERMS.averageRating, MATCH_TERMS.fit, MATCH_TERMS.prioritiesMet, MATCH_TERMS.requirementCoverage].map((term) => (
@@ -2160,7 +2205,8 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                                     </div>
                                     <RowExtras testid={`job-reasons-${match.listing_id}`}
                                                reasons={unrepeatedReasons(match.reasons, place)}
-                                               requirements={match.requirements} currency={match.currency} canRecheck={canRecheck} />
+                                               requirements={match.requirements} currency={match.currency}
+                                               place={match.location_text || ''} canRecheck={canRecheck} />
                                     <RowFigures scope={`job-${match.listing_id}`} figures={jobFigures(match)} shared={jobShared} />
                                     {match.organization_id != null && (
                                         <SuggestCorrectionButton organizationId={match.organization_id}

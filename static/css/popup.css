@@ -1872,7 +1872,7 @@ body.app-nav-drawer-open {
 
 /* A notice with its own refresh button stands in for the header's. A focused
    header button stays, so a press never drops focus to the page (#611). */
-#job-match-panel section:has(.job-match-stale-refresh, .job-match-error-retry) > .card-header [data-testid='job-match-refresh']:not(:focus) {
+#job-match-panel section:has(.job-match-stale-refresh, .job-match-error-retry):not(:has([data-recheck='failed'], [data-recheck='limited'])) > .card-header [data-testid='job-match-refresh']:not(:focus) {
     visibility: hidden;
 }
 
@@ -1891,7 +1891,10 @@ body.app-nav-drawer-open {
 #priorities-main .priorities-section { margin-bottom: .75rem; }
 #priorities-main .priority-chip-button { min-height: 44px; }
 #priorities-main .priority-chip { border-radius: 1.375rem; }
-.priorities-reset-in-editor { display: none; min-height: 44px; }
+/* A long value wraps inside its chip, as in the sidebar. */
+#priorities-main .priority-chip-button { max-width: 100%; text-align: start; }
+#priorities-main .priority-chip-value { white-space: normal; flex-shrink: 1; overflow-wrap: anywhere; }
+#priorities-main .priorities-reset-in-editor { display: none; min-height: 44px; }
 @media (min-width: 768px) {
     #priorities-main .priorities-section:has(> .priority-chips) {
         display: flex;
@@ -1950,7 +1953,16 @@ body.app-nav-drawer-open {
         margin: -.3125rem;
     }
     #priorities-main .priority-chip { flex: 0 0 auto; }
-    .priorities-reset-in-editor { display: inline-flex; align-items: center; }
+    #priorities-main .priority-chip-value { white-space: nowrap; }
+    /* "+4 more" opened, or no matches: the chips wrap onto lines, so the press
+       shows them, and what is behind an empty result can be read. */
+    #priorities-main .priorities-section:has(.priority-chips-more[aria-expanded='true']) > .priority-chips,
+    body:has([data-testid='empty-state-no_matches']) #priorities-main .priorities-section > .priority-chips { flex-wrap: wrap; overflow: visible; }
+    #priorities-main .priorities-section:has(.priority-chips-more[aria-expanded='true']) .priority-chip,
+    body:has([data-testid='empty-state-no_matches']) #priorities-main .priority-chip { max-width: 100%; }
+    #priorities-main .priorities-section:has(.priority-chips-more[aria-expanded='true']) .priority-chip-value,
+    body:has([data-testid='empty-state-no_matches']) #priorities-main .priority-chip-value { white-space: normal; }
+    #priorities-main .priorities-reset-in-editor { display: inline-flex; align-items: center; }
     #job-match-panel > .card { border: 0; background: transparent !important; }
     #job-match-panel > .card > :is(.card-header, .card-body) { padding-inline: 0; background: transparent; }
 }
@@ -5953,7 +5965,7 @@ span.priority-chip-button { cursor: default; }
 #job-match-panel .job-match-legend[open] > .how-ranking-works-content {
     position: absolute;
     inset-inline: 0;
-    top: calc(100% + .5rem);
+    top: 100%;
     z-index: var(--z-popover);
     max-height: min(28rem, 60vh);
     overflow: auto;
