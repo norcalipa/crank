@@ -36,6 +36,7 @@ export function returnToMatches(): void {
 
 /** `state` without the arrival mark, for an entry that no longer shows the company. */
 export function withoutArrivalMark(state: Record<string, unknown> | null): Record<string, unknown> {
-    const {[ARRIVAL_KEY]: _arrival, ...kept} = state ?? {};
+    const kept = {...state};
+    delete kept[ARRIVAL_KEY];
     return kept;
 }

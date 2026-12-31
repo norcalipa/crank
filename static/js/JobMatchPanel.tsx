@@ -1076,7 +1076,7 @@ function MatchLegend() {
             // Nor when it lands in the assistant: the chat takes focus after
             // every reply, and sits beside the panel or above it.
             if (event.type === 'focusin'
-                && (target.contains(details) || (target as Element).closest?.('#assistant-panel'))) return;
+                && (target.contains(details) || (target as Element).closest('#assistant-panel'))) return;
             close();
         };
         document.addEventListener('keydown', onKey, true);
