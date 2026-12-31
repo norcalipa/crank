@@ -69,6 +69,49 @@ def secret_guard_problems(text):
     return problems
 
 
+NEWRELIC_SECRET = "crank-newrelic"
+NEWRELIC_ENV = {
+    "name": "NEW_RELIC_LICENSE_KEY",
+    "valueFrom": {"secretKeyRef": {
+        "name": NEWRELIC_SECRET, "key": "NEW_RELIC_LICENSE_KEY", "optional": True,
+    }},
+}
+
+
+def newrelic_write_problems(workflow_text, documents):
+    """(j) The operator alone writes ``crank-newrelic``.
+
+    No deploy workflow line may name it (so none can create, apply, patch or
+    delete it) and no manifest may declare it, with a value or an empty one.
+    """
+    problems = [line for line in logical_lines(workflow_text) if NEWRELIC_SECRET in line]
+    problems += [
+        "a manifest declares the Secret"
+        for document in documents
+        if isinstance(document, dict)
+        and document.get("kind") == "Secret"
+        and (document.get("metadata") or {}).get("name") == NEWRELIC_SECRET
+    ]
+    return problems
+
+
+def newrelic_env_problems(documents):
+    """(k) Every app-image container reads the key from the optional Secret."""
+    problems = []
+    for document in documents:
+        if not isinstance(document, dict):
+            continue
+        pod = _pod_specs(document)
+        for container in (pod.get("containers") or []) + (pod.get("initContainers") or []):
+            if "/crank/crank:" not in container.get("image", ""):
+                continue
+            if NEWRELIC_ENV not in (container.get("env") or []):
+                problems.append(
+                    f"{(document.get('metadata') or {}).get('name')}/{container.get('name')}"
+                )
+    return problems
+
+
 def rollout_problems(text):
     """(c) ``crank.yml`` is applied and a later line waits for the rollout."""
     lines = logical_lines(text)
@@ -373,6 +416,50 @@ class DeployWorkflowLintTests(SimpleTestCase):
         self.assertEqual(rollout_problems(early_and_late), [])
         before = "k3s kubectl -n crank rollout status deployment/crank --timeout=1s\nenvsubst < /tmp/crank.yml | k3s kubectl apply -f -\n"
         self.assertTrue(rollout_problems(before))
+
+    # (j)
+    def test_no_deploy_writes_the_new_relic_secret(self):
+        documents = _manifest_documents()
+        for name in WORKFLOWS:
+            text = _workflow(name)
+            with self.subTest(workflow=name):
+                self.assertEqual(newrelic_write_problems(text, documents), [])
+            for line in (
+                "k3s kubectl -n crank create secret generic crank-newrelic "
+                "--from-literal=NEW_RELIC_LICENSE_KEY=''",
+                "k3s kubectl -n crank patch secret crank-newrelic --patch-file /tmp/p",
+                "k3s kubectl -n crank delete secret crank-newrelic",
+            ):
+                with self.subTest(workflow=name, line=line):
+                    self.assertTrue(newrelic_write_problems(f"{text}\n{line}\n", documents))
+        for value in ("", "fake"):
+            manifest = {
+                "kind": "Secret",
+                "metadata": {"name": "crank-newrelic"},
+                "stringData": {"NEW_RELIC_LICENSE_KEY": value},
+            }
+            with self.subTest(value=value):
+                self.assertTrue(newrelic_write_problems("", [None, manifest]))
+
+    # (k)
+    def test_every_app_container_reads_the_optional_new_relic_secret(self):
+        documents = _manifest_documents()
+        self.assertEqual(newrelic_env_problems(documents + [None]), [])
+        for label, mutate in (
+            ("no env", lambda c: c.pop("env")),
+            ("required", lambda c: c["env"][0]["valueFrom"]["secretKeyRef"].pop("optional")),
+            ("other secret", lambda c: c["env"][0]["valueFrom"]["secretKeyRef"].update(name="x")),
+        ):
+            documents = _manifest_documents()
+            apps = 0
+            for document in documents:
+                for container in _pod_specs(document).get("containers") or []:
+                    if "/crank/crank:" in container["image"]:
+                        mutate(container)
+                        apps += 1
+            with self.subTest(mutation=label):
+                self.assertGreaterEqual(apps, 8)
+                self.assertEqual(len(newrelic_env_problems(documents)), apps)
 
     # (d)
     def test_a_deploy_cronjob_a_workflow_does_not_apply_is_flagged(self):

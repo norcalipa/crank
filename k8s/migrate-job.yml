@@ -60,6 +60,13 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+          env:
+            - name: NEW_RELIC_LICENSE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: crank-newrelic
+                  key: NEW_RELIC_LICENSE_KEY
+                  optional: true
           envFrom:
             - configMapRef:
                 name: crank-config

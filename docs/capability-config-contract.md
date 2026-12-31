@@ -102,6 +102,10 @@ credential in a ConfigMap or in the repository.
 | Job Pipeline CronJob (`deploy/cronjob-job-pipeline.yaml`) | `crank-config`, `crank-agent-config` | `db-connect-credentials`, `crank-capability-secrets` |
 | Match Recompute CronJob (`deploy/cronjob-match-recompute.yaml`) | `crank-config`, `crank-agent-config` | `db-connect-credentials`, `crank-capability-secrets` |
 
+Every workload above also takes `NEW_RELIC_LICENSE_KEY` from the optional
+Secret `crank-newrelic`, which no deploy writes (see
+[runbook-secret-rotation.md](./runbook-secret-rotation.md#new-relic-licence-key)).
+
 ## Deploy Workflow
 
 Both `deploy-home.yml` and `update-home-deployment.yml` apply manifests in

@@ -7,7 +7,11 @@ import sys
 from dotenv import load_dotenv
 
 import newrelic.agent
-newrelic.agent.initialize('newrelic.ini')
+
+# Start the agent only when there is a licence key. Without one it would still
+# try to register with New Relic, over and over, in every process.
+if os.environ.get('NEW_RELIC_LICENSE_KEY', '').strip():
+    newrelic.agent.initialize('newrelic.ini')
 
 def main():
     load_dotenv()

@@ -819,8 +819,14 @@ def test_job_pipeline_manifest_has_disabled_safe_schedule():
     assert container["securityContext"]["readOnlyRootFilesystem"] is True
     # SECRET_KEY is injected via envFrom from db-connect-credentials (the
     # Secret that actually exists in the cluster). There must be no explicit
-    # env block pointing at a nonexistent "crank-secrets" Secret.
-    assert "env" not in container
+    # env block pointing at a nonexistent "crank-secrets" Secret. The one
+    # explicit entry is the New Relic key, whose Secret is optional.
+    assert container["env"] == [{
+        "name": "NEW_RELIC_LICENSE_KEY",
+        "valueFrom": {"secretKeyRef": {
+            "name": "crank-newrelic", "key": "NEW_RELIC_LICENSE_KEY", "optional": True,
+        }},
+    }]
     secret_refs = [
         item["secretRef"]["name"]
         for item in container.get("envFrom", [])
