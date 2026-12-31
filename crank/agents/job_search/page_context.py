@@ -34,8 +34,8 @@ def _load_organizations(ids: list[int]) -> list[dict[str, Any]]:
     from crank.services.organization_visibility import visible_organizations
 
     # Same visibility rule as the assistant catalog, match generation and
-    # employer resolution: active and ``public=True``. (Publicly traded is a
-    # separate fact: ``funding_round == "P"``.)
+    # employer resolution: active. (``public`` means publicly traded and does
+    # not limit what is shown.)
     rows = visible_organizations(Organization.objects.filter(id__in=ids))
     return tools.normalize_organization_rows(tools.attach_evidence_summaries(list(rows)))
 
@@ -202,7 +202,7 @@ def resolve(raw: dict[str, Any], *, user: Any, loaders: Loaders = DEFAULT_LOADER
     for field_name, org_id in wanted:
         row = rows_by_id.get(org_id)
         if row is None:
-            # A listing's own organization may legitimately be non-public.
+            # A listing's organization missing here is not the client's error.
             if field_name != "job_organization_id":
                 unresolved.append(f"{field_name}:{org_id}")
         elif row not in organizations:

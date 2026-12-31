@@ -2,7 +2,7 @@
 # Licensed under the MIT License. See LICENSE file in the project root for full license information.
 """Read-only before-and-after comparison of the ranked company list (issue #584b).
 
-For ten synthetic reader profiles defined below, over the active public
+For ten synthetic reader profiles defined below, over the active
 organizations in the current database, it prints the order the ranked list had
 before ("old": the removed factor-weighted score) and the order it has now
 ("new": confirmed company-level priorities, "n of m", then the ratings
@@ -11,9 +11,8 @@ that survives the hard filter, so a company that leaves the 25-row list counts
 as a fall. It prints how many of the old top 10 stay in the new top 10, the
 largest rise and fall in rank, and how many companies enter or leave the list.
 
-It describes the assistant's list (25 rows from the first 100 candidates). The
-job-match panel reads fewer rows from a smaller candidate window, so its list
-can differ when more than 40 companies are active and public.
+It describes the assistant's list (25 rows from the first 100 candidates by id).
+The job-match panel ranks the same candidates and shows fewer rows.
 
 The profiles are synthetic documents held in this module. No user's
 preferences are read, no row is written and no telemetry is recorded (the
@@ -32,6 +31,7 @@ from crank.agents.jobs.ranking_config import DEFAULT_CONFIG
 from crank.models.organization import Organization
 from crank.models.preference import SCHEMA_VERSION, default_preferences
 from crank.services import job_matching
+from crank.services.organization_visibility import visible_organizations
 
 TOP = 10
 
@@ -113,9 +113,8 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         out = self.stdout.write
         cap = job_matching.MAX_MATCH_RESULTS
-        # The assistant's list: the first 100 candidates (cap * 4), as match_organizations reads them;
-        # the panel's smaller window is not run here.
-        organizations = list(Organization.objects.filter(status=1, public=True)[: cap * 4])
+        # The candidates match_organizations reads: the first 100 (cap * 4) by id.
+        organizations = list(visible_organizations().order_by("pk")[: cap * 4])
         evidence = job_matching._resolve_evidence([int(o.pk) for o in organizations])
         out("org_fit_comparison (read-only; synthetic readers; no user data read; no rows written; ratings cache filled)")
         out(f"organizations={len(organizations)}")

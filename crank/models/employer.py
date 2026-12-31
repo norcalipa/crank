@@ -138,6 +138,8 @@ class UnresolvedEmployer(TimeStampedModel):
         NO_MATCH = "no_match", _("No Match")
         AMBIGUOUS = "ambiguous", _("Ambiguous")
         INACTIVE = "inactive", _("Inactive Organization")
+        # No longer produced (#561): ``Organization.public`` means publicly
+        # traded, not visibility. Kept so stored rows stay readable.
         NOT_PUBLIC = "not_public", _("Not Public Organization")
 
     listing = models.ForeignKey(

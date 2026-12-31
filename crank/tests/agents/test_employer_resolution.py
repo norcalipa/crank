@@ -297,12 +297,15 @@ class ResolveEmployerTests(TestCase):
         assert not result.resolved
         assert result.reason == UnresolvedEmployer.Reason.INACTIVE
 
-    def test_not_public_organization(self):
+    def test_private_organization_is_linked(self):
         org = make_org(name="Private Corp", public=False)
         listing = make_listing(self.source, employer_name="Private Corp")
-        result = resolve_employer(listing, persist=False)
-        assert not result.resolved
-        assert result.reason == UnresolvedEmployer.Reason.NOT_PUBLIC
+        result = resolve_employer(listing)
+        assert result.organization == org
+        assert result.reason is None
+        listing.refresh_from_db()
+        assert listing.organization == org
+        assert not UnresolvedEmployer.objects.filter(listing=listing).exists()
 
     def test_pending_alias_not_used(self):
         # Use a name that doesn't match any existing org via exact name
@@ -488,12 +491,10 @@ class OpenUnresolvedInvariantTests(TestCase):
             UnresolvedEmployer.Reason.NO_MATCH: {"employer_name": "Ghost Co"},
             UnresolvedEmployer.Reason.AMBIGUOUS: {"employer_name": "Duo Co"},
             UnresolvedEmployer.Reason.INACTIVE: {"employer_name": "Dormant Co"},
-            UnresolvedEmployer.Reason.NOT_PUBLIC: {"employer_name": "Private Co"},
         }
         OrgModel.objects.create(name="Duo Co", public=True)
         OrgModel.objects.create(name="duo co", public=True)
         OrgModel.objects.create(name="Dormant Co", public=True, status=0)
-        OrgModel.objects.create(name="Private Co", public=False)
         before_orgs = OrgModel.objects.count()
         for reason, kwargs in cases.items():
             with self.subTest(reason=reason):

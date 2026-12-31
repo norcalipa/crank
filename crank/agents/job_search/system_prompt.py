@@ -13,7 +13,7 @@ from collections.abc import Mapping
 
 #: Version of the system-prompt wording. Bump when the wording or tool schema
 #: changes in a way that should invalidate cached model responses.
-SYSTEM_PROMPT_VERSION = 6
+SYSTEM_PROMPT_VERSION = 7
 
 #: Bounded tools the model may rely on. Values are the validated server-side
 #: capabilities from :mod:`crank.agents.job_search.tools`.
@@ -118,9 +118,9 @@ _UI_ACTIONS_INSTRUCTIONS = (
 #: Description used both in the prompt and as tool metadata.
 TOOL_DESCRIPTIONS: Mapping[str, str] = {
     ORGANIZATION_TOOL_NAME: (
-        "Query active, public organizations. Filters (all optional): "
+        "Query active organizations, public and private. Filters (all optional): "
         '"query" (name substring), "funding_round", "rto_policy". Returns up '
-        "to {max_organizations} public organization IDs, names, and funding/"
+        "to {max_organizations} organization IDs, names, and funding/"
         "RTO metadata."
     ),
     SCORE_SUMMARY_TOOL_NAME: (

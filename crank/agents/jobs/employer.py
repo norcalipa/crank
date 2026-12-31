@@ -21,6 +21,7 @@ from crank.models.employer import (
 )
 from crank.models.job import JobListing
 from crank.models.organization import Organization
+from crank.services.organization_visibility import is_visible_organization
 
 logger = logging.getLogger(__name__)
 
@@ -95,12 +96,11 @@ def _resolve_candidates(
             path=path,
         )
     organization = organizations[0]
-    if organization.status != 1:
-        reason = UnresolvedEmployer.Reason.INACTIVE
-    elif not organization.public:
-        reason = UnresolvedEmployer.Reason.NOT_PUBLIC
-    else:
-        reason = None
+    reason = (
+        None
+        if is_visible_organization(organization)
+        else UnresolvedEmployer.Reason.INACTIVE
+    )
     return EmployerResolution(
         organization=organization if reason is None else None,
         reason=reason,

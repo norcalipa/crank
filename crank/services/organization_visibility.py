@@ -3,15 +3,18 @@
 """The one statement of which organizations the assistant and job-match
 surfaces may show.
 
-An organization is *visible* when it is active (``status == 1``) and public
-(``public is True``). This is the same rule employer resolution applies when it
-links a listing to an organization, so a listing is never linked to a hidden
-employer at ingest; this module covers an organization that is hidden *after*
-its listings were linked. The rule is read at request time, so making an
-organization visible again brings its rows back with no write.
+An organization is *visible* when it is active (``status == 1``). This is the
+same rule employer resolution applies when it links a listing to an
+organization, so a listing is never linked to a hidden employer at ingest; this
+module covers an organization that is hidden *after* its listings were linked.
+The rule is read at request time, so making an organization visible again brings
+its rows back with no write.
+
+``Organization.public`` is not part of the rule. It records that the company is
+publicly traded; private companies are shown like any other.
 
 Keep this interface small: other modules call these three functions and must
-not repeat the ``status=1, public=True`` literal.
+not repeat the rule.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from django.db.models import Q, QuerySet
 
 # The rule, stated once.
 VISIBLE_STATUS = 1
-VISIBLE_FILTER: dict[str, Any] = {"status": VISIBLE_STATUS, "public": True}
+VISIBLE_FILTER: dict[str, Any] = {"status": VISIBLE_STATUS}
 
 
 def visible_organizations(queryset: QuerySet | None = None) -> QuerySet:
@@ -35,8 +38,8 @@ def visible_organizations(queryset: QuerySet | None = None) -> QuerySet:
 
 
 def is_visible_organization(org: Any) -> bool:
-    """True when ``org`` is an active, public organization (``None`` is not)."""
-    return org is not None and org.status == VISIBLE_STATUS and org.public is True
+    """True when ``org`` is an active organization (``None`` is not)."""
+    return org is not None and org.status == VISIBLE_STATUS
 
 
 def visible_employer_q(prefix: str = "") -> Q:
