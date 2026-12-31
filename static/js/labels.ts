@@ -174,6 +174,29 @@ export const partialScopeWords = (scope: Record<string, unknown> | null | undefi
     return words === COMPANY_WIDE_LABEL ? null : words;
 };
 
+/**
+ * A job's place, with "Remote" said once (issue #619): a location that already
+ * says it is shown as it is, any other remote one gains the word.
+ */
+export function placeLine(location: string | null | undefined, remote: boolean): string {
+    const place = location || '';
+    if (!remote || /\bremote\b/i.test(place)) return place;
+    return place ? `${place} · Remote` : 'Remote';
+}
+
+/**
+ * Match reasons without those whose words the row's location or details line
+ * already prints (issue #619). A hyphenated word is its own word, so
+ * "Remote-friendly" is not a repeat of "Remote".
+ */
+export function unrepeatedReasons(reasons: string[], line: string): string[] {
+    const shown = line.toLowerCase();
+    return reasons.filter((reason) => {
+        const words = reason.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return !new RegExp(`(^|[^\\w-])${words}($|[^\\w-])`).test(shown);
+    });
+}
+
 // The reader's own requirements, by canonical path (the labels the match
 // panel's chips use). An unknown path reads as its last segment.
 const REQUIREMENT_LABELS: Record<string, string> = {

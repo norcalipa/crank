@@ -1518,30 +1518,43 @@ body.app-nav-drawer-open {
     min-width: 44px;
 }
 
+/* One link colour (issue #619): the panel's secondary actions are blue
+   outlines in the link blue. */
+#job-match-panel .btn-outline-primary {
+    --bs-btn-color: #93c5fd;
+    --bs-btn-border-color: rgba(147, 197, 253, .7);
+    --bs-btn-hover-color: #bfdbfe;
+    --bs-btn-hover-bg: rgba(147, 197, 253, .12);
+    --bs-btn-hover-border-color: #93c5fd;
+    --bs-btn-active-color: #bfdbfe;
+    --bs-btn-active-bg: rgba(147, 197, 253, .18);
+    --bs-btn-active-border-color: #93c5fd;
+    --bs-btn-disabled-color: #93c5fd;
+    --bs-btn-disabled-border-color: rgba(147, 197, 253, .7);
+    --bs-btn-focus-shadow-rgb: 147, 197, 253;
+}
+
 /* Issue #469 re-critique: while the assistant panel is open, the match
    panel's "chat" action degrades to a secondary "Focus assistant"
-   affordance — a subtle outline with cyan text on the dark card, distinctly
-   quieter than the primary action (contrast remains >= 4.5:1 on the dark
-   surface; target size still >= 44px via the .btn rule above). */
+   affordance, with a fainter border than its neighbours (the label stays in
+   the link blue; target size still >= 44px via the .btn rule above). */
 #job-match-panel .job-match-actions .job-match-focus-assistant {
-    --bs-btn-color: #67e8f9;
-    --bs-btn-border-color: rgba(103, 232, 249, .55);
-    --bs-btn-hover-color: #a5f3fc;
-    --bs-btn-hover-bg: rgba(103, 232, 249, .12);
-    --bs-btn-hover-border-color: rgba(103, 232, 249, .8);
-    --bs-btn-active-color: #a5f3fc;
-    --bs-btn-active-bg: rgba(103, 232, 249, .18);
-    --bs-btn-active-border-color: rgba(103, 232, 249, .9);
-    --bs-btn-focus-shadow-rgb: 103, 232, 249;
+    --bs-btn-border-color: rgba(147, 197, 253, .4);
 }
 
 /* Issue #469 round-2 critique: match-name links were a single text line
-   relying on cyan color alone. Give each name a >=44px hit target and an
+   relying on color alone. Give each name a >=44px hit target and an
    underline affordance so interactivity never depends on color. */
 #job-match-panel .job-match-name {
-    display: inline-flex;
-    align-items: center;
+    display: inline-block;
     min-height: 44px;
+    /* One line plus this padding is the 44px target. The margins take it back,
+       never by more than the padding, so the title does not float above the
+       employer and a wrapped title is never overlapped. */
+    padding-block: .625rem;
+    margin-block: -.625rem -.5rem;
+    line-height: 1.5rem;
+    color: #93c5fd;
     text-decoration: underline;
     text-underline-offset: 3px;
     overflow-wrap: anywhere;
@@ -1549,6 +1562,7 @@ body.app-nav-drawer-open {
 
 #job-match-panel .job-match-name:hover,
 #job-match-panel .job-match-name:focus-visible {
+    color: #bfdbfe;
     text-decoration-thickness: 2px;
 }
 
@@ -1619,13 +1633,11 @@ body.app-nav-drawer-open {
     outline-offset: 2px;
 }
 
-/* Desktop layout: constrain and center the panel inside a large canvas so the
+/* Desktop layout: constrain the panel inside a large canvas so the
    three-figure/three-chip rows never clip and the content reads coherently
-   from 768px up; balanced inline margins center it instead of left-weighting
-   against an empty right gutter. */
+   from 768px up. It starts at the page title's left edge (issue #619). */
 #job-match-panel {
     max-width: 46rem;
-    margin-inline: auto;
     /* The panel is narrower at 768px (beside the assistant) than on a 375px
        phone, so its figure and chip rows size to the panel, not the viewport. */
     container: job-match / inline-size;
@@ -1633,8 +1645,24 @@ body.app-nav-drawer-open {
 
 /* Consistent vertical rhythm: notices, timestamp, and section headings no
    longer sit flush against each other or the results. */
+/* The sign-in button on Job Search keeps the 44px target. */
+[data-testid='job-search-sign-in-cta'] {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
+/* Each match is its own card, as on the design boards. */
 .job-match-card {
-    padding-block: 0.75rem;
+    margin-bottom: 0.5rem;
+    padding: 0.75rem;
+    background: #132131;
+    border: 1px solid #24364b;
+    border-radius: 0.75rem;
+}
+
+.job-match-card:last-child {
+    margin-bottom: 0;
 }
 
 /* Loading state: an emphasized spinner with a visible label plus skeleton
@@ -1724,6 +1752,8 @@ body.app-nav-drawer-open {
 
 #job-match-panel .job-match-figure-label {
     display: block;
+    /* A label that wraps does not leave the others hanging above their values. */
+    align-self: end;
     font-size: 0.75rem;
     line-height: 1rem;
     text-transform: uppercase;
@@ -1852,9 +1882,9 @@ body.app-nav-drawer-open {
     }
 }
 
-/* Loading spinner emphasis (r3 item 6): sky/cyan instead of muted gray. */
+/* Loading spinner emphasis (r3 item 6): the link blue instead of muted gray. */
 #job-match-panel .job-match-loading-spinner {
-    color: #7dd3fc;
+    color: #93c5fd;
 }
 
 /* Error state (issue #609 visual review): the alert holds only the message;
@@ -1920,7 +1950,7 @@ body.app-nav-drawer-open {
 #job-match-panel .job-match-refresh-loading .crank-icon {
     width: 1rem;
     height: 1rem;
-    color: #7dd3fc;
+    color: #93c5fd;
 }
 
 @media (max-width: 390px) {
@@ -2055,7 +2085,7 @@ body.app-nav-drawer-open {
 }
 
 .chat-bubble-assistant a {
-    color: #7dd3fc; /* sky-300; ~6.2:1 on slate-700 */
+    color: #93c5fd; /* the one link blue; ~5.7:1 on slate-700 */
 }
 
 .chat-bubble-assistant a:hover,
@@ -4326,10 +4356,50 @@ body.assistant-open .app-content .table-responsive {
     box-shadow: none;
 }
 
+/* The chat's "Conversation" heading takes focus so a screen reader keeps its
+   place; it is not a control, so it draws no box (issue #619). */
+.assistant-panel #job-search-chat-title:focus,
+.assistant-panel #job-search-chat-title:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
 /* Mobile sheet: Back to results (or Close) is the exit; minimize is hidden. */
 @media (max-width: 767.98px) {
     .assistant-panel--sheet [data-testid='assistant-minimize'] {
         display: none;
+    }
+
+    /* The header holds a 44px Menu button (issue #619) without growing past
+       the 56px it already had. */
+    .assistant-panel.assistant-panel--sheet .assistant-panel-header {
+        min-height: 56px;
+        padding-block: 3px;
+    }
+
+    /* A link drawn as a button ("Sign in to save your search") centres its
+       words in the 44px target. */
+    .assistant-panel--sheet #job-search-chat a.btn {
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .assistant-panel--sheet .assistant-panel-controls {
+        gap: .5rem;
+    }
+
+    .assistant-panel--sheet .assistant-panel-controls .assistant-panel-menu {
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+        width: auto;
+        padding: 0 .75rem;
+        background: var(--bs-secondary-bg);
+        font-size: 1rem;
+    }
+
+    .assistant-menu-label {
+        font-size: .9375rem;
     }
 
     /* Last ranking card stays above the dock: dock height (44px control +
@@ -4425,13 +4495,13 @@ body.assistant-open .app-content .table-responsive {
 }
 
 [data-testid="job-match-panel"] .correction-action.btn-link {
-    --bs-btn-color: #0dcaf0;
-    --bs-btn-hover-color: #6edff6;
-    --bs-btn-active-color: #6edff6;
+    --bs-btn-color: #93c5fd;
+    --bs-btn-hover-color: #bfdbfe;
+    --bs-btn-active-color: #bfdbfe;
 }
 
 .chat-bubble-assistant .correction-action.btn-link {
-    --bs-btn-color: #7dd3fc;
+    --bs-btn-color: #93c5fd;
     --bs-btn-hover-color: #bfdbfe;
     --bs-btn-active-color: #bfdbfe;
 }
@@ -5143,7 +5213,7 @@ span.priority-chip-button { cursor: default; }
     outline-offset: 2px;
 }
 .chat-bubble-assistant .btn-link {
-    color: #7dd3fc;
+    color: #93c5fd;
 }
 .chat-bubble-assistant .btn-link:hover,
 .chat-bubble-assistant .btn-link:focus-visible {
@@ -6234,6 +6304,32 @@ span.priority-chip-button { cursor: default; }
 
     .app-nav-toggle i {
         font-size: 1.125rem;
+    }
+}
+
+/* Below 360px the top bar's Menu is its icon alone (its accessible name stays),
+   so the Assistant pill keeps a margin at 320px (issue #619). The sheet's Menu
+   does the same, so a company's context line and its Clear button keep their
+   row. */
+@media (max-width: 359.98px) {
+    .assistant-panel--sheet .assistant-panel-controls .assistant-panel-menu {
+        justify-content: center;
+        width: 44px;
+        padding: 0;
+    }
+
+    .assistant-menu-label {
+        display: none;
+    }
+
+    .app-nav-toggle {
+        justify-content: center;
+        width: 44px;
+        padding: 0;
+    }
+
+    .app-nav-toggle-label {
+        display: none;
     }
 }
 

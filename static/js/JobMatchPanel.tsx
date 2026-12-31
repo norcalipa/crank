@@ -2,7 +2,10 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
 import EvidenceBadge from './evidence/EvidenceBadge';
-import {EVIDENCE_CHANGED_MARKER, EVIDENCE_STATUS_META, MATCH_TERMS, REQUIREMENT_MARKS, formatEvidenceDate, fundingRoundLabel, rtoPolicyLabel} from './labels';
+import {
+    EVIDENCE_CHANGED_MARKER, EVIDENCE_STATUS_META, MATCH_TERMS, REQUIREMENT_MARKS, formatEvidenceDate, fundingRoundLabel,
+    placeLine, rtoPolicyLabel, unrepeatedReasons,
+} from './labels';
 import {csrfFetch} from './priorities/csrf';
 import {safeHttpUrl} from './safeUrl';
 import {installPositionTracking, restoreResultPosition} from './workspace/position';
@@ -1959,14 +1962,16 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                             <h3 className="job-match-section-heading mb-2">Ranked Job Listings</h3>
                             {jobs.map((match) => {
                                 const listing = safeHttpUrl(match.canonical_url);
+                                const place = placeLine(match.location_text, match.is_remote);
+                                const reasons = unrepeatedReasons(match.reasons, place);
                                 return (
-                                <div key={match.listing_id} className="job-match-card border-bottom border-secondary pb-2 mb-2"
+                                <div key={match.listing_id} className="job-match-card"
                                      data-testid={`ranked-job-${match.listing_id}`}>
                                     <div className="d-flex justify-content-between align-items-start gap-2">
                                         <div className="flex-grow-1 min-w-0">
                                             {listing ? (
                                                 <a href={listing} target="_blank" rel="noopener noreferrer"
-                                                   className="text-info fw-bold job-match-name"
+                                                   className="fw-bold job-match-name"
                                                    aria-label={`Open listing for ${match.title} (opens in a new tab)`}>
                                                     {match.title}
                                                 </a>
@@ -1976,15 +1981,14 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                                             <span className="text-muted d-block text-break">{match.employer_name}</span>
                                         </div>
                                     </div>
-                                    {match.location_text && (
-                                        <small className="text-muted d-block">
-                                            <Icon name="map-pin" className="me-1" />{match.location_text}
-                                            {match.is_remote && <span className="badge bg-secondary ms-1">Remote</span>}
+                                    {place && (
+                                        <small className="text-muted d-block text-break">
+                                            <Icon name="map-pin" className="me-1" />{place}
                                         </small>
                                     )}
-                                    {match.reasons.length > 0 && (
+                                    {reasons.length > 0 && (
                                         <div className="mt-1" data-testid={`job-reasons-${match.listing_id}`}>
-                                            {match.reasons.map((reason, idx) => (
+                                            {reasons.map((reason, idx) => (
                                                 <span key={idx} className="badge bg-secondary me-1 mb-1 small">
                                                     {reason}
                                                 </span>
@@ -2012,14 +2016,16 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                             )}
                             {orgs.map((org) => {
                                 const website = safeHttpUrl(org.url);
+                                const details = `${fundingRoundLabel(org.funding_round, 'Unknown')} · ${rtoPolicyLabel(org.rto_policy, 'Unknown')}`;
+                                const reasons = unrepeatedReasons(org.reasons, details);
                                 return (
-                                <div key={org.organization_id} className="job-match-card border-bottom border-secondary pb-2 mb-2"
+                                <div key={org.organization_id} className="job-match-card"
                                      data-testid={`ranked-org-${org.organization_id}`}>
                                     <div className="d-flex justify-content-between align-items-start gap-2">
                                         <div className="flex-grow-1 min-w-0">
                                             {website ? (
                                                 <a href={website} target="_blank" rel="noopener noreferrer"
-                                                   className="text-info fw-bold job-match-name"
+                                                   className="fw-bold job-match-name"
                                                    aria-label={`Open ${org.name} (opens in a new tab)`}>
                                                     {org.name}
                                                 </a>
@@ -2027,13 +2033,13 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                                                 <span className="fw-bold">{org.name}</span>
                                             )}
                                             <div className="text-muted small text-break">
-                                                {fundingRoundLabel(org.funding_round, 'Unknown')} · {rtoPolicyLabel(org.rto_policy, 'Unknown')}
+                                                {details}
                                             </div>
                                         </div>
                                     </div>
-                                    {org.reasons.length > 0 && (
+                                    {reasons.length > 0 && (
                                         <div className="mt-1" data-testid={`org-reasons-${org.organization_id}`}>
-                                            {org.reasons.map((reason, idx) => (
+                                            {reasons.map((reason, idx) => (
                                                 <span key={idx} className="badge bg-secondary me-1 mb-1 small">
                                                     {reason}
                                                 </span>
@@ -2159,15 +2165,15 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
                             // open affordance — the launcher is gone from the
                             // DOM — so it degrades to a secondary
                             // "Focus assistant" action with a subtle
-                            // outline/cyan-text treatment (still a >=44px
+                            // blue-outline treatment (still a >=44px
                             // target via the .job-match-actions .btn rule).
                             const focusAssistant = action === 'chat' && assistantOpen;
                             const label = focusAssistant
                                 ? 'Focus assistant'
                                 : (ACTION_LABELS[action] || action);
                             const className = focusAssistant
-                                ? 'btn btn-outline-info job-match-focus-assistant'
-                                : `btn ${idx === 0 ? 'btn-primary' : 'btn-outline-info'}`;
+                                ? 'btn btn-outline-primary job-match-focus-assistant'
+                                : `btn ${idx === 0 ? 'btn-primary' : 'btn-outline-primary'}`;
                             return (
                                 <button key={action} type="button"
                                         className={className}

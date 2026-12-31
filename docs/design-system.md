@@ -83,7 +83,7 @@ Headings: every page H1 is 1.75rem/700 (Rankings, Help, Privacy, company, Job Se
 `.readable-page-container` h2 is 1.375rem/600 and h3 1.125rem/600, so the H1 is always the
 largest. On a company page the H1 is visually hidden and the Assistant pill sits in
 `.company-view-header` (no empty strip); Job Search uses `.page-title-row` (h1 + slot).
-The panel title reads "Assistant"; the phone sheet hides its x while "Back to results" shows.
+The panel title reads "Assistant"; the phone sheet hides its x while "Back to results" shows (see Job Search and the phone assistant sheet).
 
 The Assistant entry never floats over content: wide screens put it in the page's
 title row (`[data-assistant-slot="title"]`), phones in the top bar beside Menu
@@ -110,6 +110,29 @@ line while labels load), an explanatory empty state with one action
 Signed out, the rail and the mobile menu each show exactly one entry in the
 footer: **Sign in** (`/accounts/login/`). Google sign-in is offered on the login
 page itself. Signed-in behaviour (Admin, account label, Logout) is unchanged.
+
+## Job Search and the phone assistant sheet (issue #619)
+
+Measured like the budgets above, signed in with job and company matches.
+
+| Surface | Budget |
+| --- | --- |
+| Job Search title | "Job Search", one line, 28px/700 at 1440, 1280, 375 and 320 |
+| First job title's text, 375x812, sheet closed | top at or above y=580 |
+| Match panel's left edge | the title's left edge, within 1px (assistant closed) |
+| "Remote" on a remote job or company card, requirement chips aside | printed once |
+| Top of the conversation, sheet open at 375px | at or above y=185 without "Back to results", y=229 with it (over the rankings) |
+| Room right of the Assistant pill at 320px | at least 12px |
+
+| Component | Rule |
+| --- | --- |
+| Match card (`.job-match-card`) | One bordered card per job or company (`#132131`, `#24364b` border). The place line says "Remote" once (`placeLine`), and a match reason that only repeats a word on the place or details line is left out (`unrepeatedReasons`) |
+| Link colour | Links, link buttons and secondary outline buttons in the match panel and assistant replies are `#93c5fd` (hover `#bfdbfe`). No cyan or sky blue |
+| Sheet exit | "Back to results" (or "Back to <Company>") only when the rankings are behind the sheet; on Job Search, Help and Privacy the sheet shows Close instead |
+| Sheet Menu (`.assistant-panel-menu`) | Every phone sheet has a 44px Menu button. It closes the sheet, then opens the navigation drawer with focus inside it; closing the drawer returns focus to the Assistant pill and nothing stays inert |
+| Below 360px | Menu, in the top bar and in the sheet, shows its icon alone and keeps its accessible name |
+| "Conversation" heading | Takes focus, draws no box |
+| Naming | The page is "Job Search", the panel is "Assistant". No reader-visible "Job Search Assistant" or "CRank assistant" |
 
 ## Pages every UI PR must screenshot
 

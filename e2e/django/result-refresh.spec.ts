@@ -76,7 +76,7 @@ async function open(page: Page) {
     await page.goto(`${DJANGO_STORED_BASE_URL}/chat/`);
     await expect(page.getByTestId('assistant-panel')).toBeVisible();
     await expect(page.getByTestId('chat-loading')).toHaveCount(0);
-    const back = page.getByTestId('assistant-back-to-results');
+    const back = page.locator('.assistant-panel--sheet [data-testid="assistant-close"]');
     if (await back.isVisible()) await back.click();
     await expect(page.getByTestId('ranked-job-matches')).toBeVisible();
 }

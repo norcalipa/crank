@@ -1,6 +1,6 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
-import {FUNDING_ROUND_LABELS, RTO_POLICY_LABELS, formatScopeWords, fundingRoundLabel, partialScopeWords, requirementLabel, rtoPolicyLabel} from './labels';
+import {FUNDING_ROUND_LABELS, RTO_POLICY_LABELS, formatScopeWords, fundingRoundLabel, partialScopeWords, requirementLabel, rtoPolicyLabel, placeLine, unrepeatedReasons} from './labels';
 
 describe('shared funding-round and RTO labels (issue #473)', () => {
     test('known codes map to the model words', () => {
@@ -62,5 +62,33 @@ describe('requirement labels', () => {
         expect(requirementLabel('something.new_thing')).toBe('new_thing');
         expect(requirementLabel('toString')).toBe('toString');
         expect(requirementLabel('')).toBe('');
+    });
+});
+
+describe('"Remote" once (issue #619)', () => {
+    test.each([
+        ['Remote', true, 'Remote'],
+        ['Remote - US', false, 'Remote - US'],
+        ['Seattle, WA', true, 'Seattle, WA · Remote'],
+        ['Seattle, WA', false, 'Seattle, WA'],
+        ['', true, 'Remote'],
+        [null, true, 'Remote'],
+        [undefined, false, ''],
+    ])('placeLine(%p, %p) is %p', (place, remote, line) => {
+        expect(placeLine(place, remote)).toBe(line);
+    });
+
+    test.each([
+        ['Remote', 'Seattle, WA · Remote', []],
+        ['Series A', 'Series A · Hybrid', []],
+        ['Remote', 'Series A · Hybrid', ['Remote']],
+        ['Remote-friendly', 'Remote', ['Remote-friendly']],
+        ['Remote', 'Remote-friendly campus', ['Remote']],
+        ['Public company', 'Public · Hybrid', ['Public company']],
+        ['Equity 1.5%+', 'Equity 105%+', ['Equity 1.5%+']],
+        ['In New York (NY)', 'In New York (NY)', []],
+        ['Remote', '', ['Remote']],
+    ])('the reason %p beside the line %p leaves %p', (reason, line, left) => {
+        expect(unrepeatedReasons([reason], line)).toEqual(left);
     });
 });

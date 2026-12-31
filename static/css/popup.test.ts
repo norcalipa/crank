@@ -1132,3 +1132,46 @@ describe('rankings round 2 palette, header and mobile first screen (issue #617)'
         expect(block('.app-nav-link--logout', popupCss)).toMatch(/color:\s*var\(--bs-secondary-color\)/);
     });
 });
+
+describe('Job Search and the phone sheet (issue #619)', () => {
+    const popupCss = fs.readFileSync(path.join(__dirname, 'popup.css'), 'utf8');
+    const rule = (selector: string): string => {
+        const start = popupCss.indexOf(`\n${selector} {`);
+        expect(start).toBeGreaterThan(-1);
+        return popupCss.slice(start, popupCss.indexOf('}', start));
+    };
+
+    it('starts the match panel at the title\'s left edge', () => {
+        const panel = popupCss.match(/#job-match-panel\s*\{\s*max-width:\s*46rem;[^}]*\}/);
+        expect(panel).not.toBeNull();
+        expect(panel![0]).not.toMatch(/margin-inline/);
+    });
+
+    it('keeps the match name a 44px target whose negative margins never exceed its padding', () => {
+        const name = rule('#job-match-panel .job-match-name');
+        expect(name).toMatch(/min-height:\s*44px/);
+        expect(name).toMatch(/padding-block:\s*\.625rem/);
+        expect(name).toMatch(/margin-block:\s*-\.625rem -\.5rem/);
+        expect(name).toMatch(/line-height:\s*1\.5rem/);
+    });
+
+    it('uses one link blue in the match panel and assistant replies, with no cyan or sky blue', () => {
+        expect(popupCss).not.toMatch(/#0dcaf0|#6edff6|#67e8f9|#a5f3fc/i);
+        expect(rule('#job-match-panel .job-match-name')).toMatch(/color:\s*#93c5fd/);
+        expect(rule('#job-match-panel .btn-outline-primary')).toMatch(/--bs-btn-color:\s*#93c5fd/);
+        expect(rule('[data-testid="job-match-panel"] .correction-action.btn-link')).toMatch(/--bs-btn-color:\s*#93c5fd/);
+        expect(rule('.chat-bubble-assistant a')).toMatch(/color:\s*#93c5fd/);
+        expect(rule('.chat-bubble-assistant .btn-link')).toMatch(/color:\s*#93c5fd/);
+        expect(rule('.chat-bubble-assistant .correction-action.btn-link')).toMatch(/--bs-btn-color:\s*#93c5fd/);
+    });
+
+    it('draws no box around the focused Conversation heading', () => {
+        expect(popupCss).toMatch(/\.assistant-panel #job-search-chat-title:focus,\s*\.assistant-panel #job-search-chat-title:focus-visible\s*\{\s*outline:\s*none;/);
+    });
+
+    it('gives the sheet\'s Menu button its own width, and shows only the Menu icons below 360px', () => {
+        expect(popupCss).toMatch(/@media \(max-width:\s*359\.98px\)\s*\{\s*\.assistant-panel--sheet \.assistant-panel-controls \.assistant-panel-menu\s*\{[^}]*width:\s*44px[^}]*\}\s*\.assistant-menu-label\s*\{\s*display:\s*none/);
+        expect(popupCss).toMatch(/\.assistant-panel--sheet \.assistant-panel-controls \.assistant-panel-menu\s*\{[^}]*width:\s*auto/);
+        expect(popupCss).toMatch(/\.app-nav-toggle\s*\{\s*justify-content:\s*center;\s*width:\s*44px[^}]*\}\s*\.app-nav-toggle-label\s*\{\s*display:\s*none/);
+    });
+});

@@ -279,7 +279,9 @@ describe('JobMatchPanel', () => {
             expect(link).not.toBeNull();
             const reasons = screen.getByTestId('job-reasons-42');
             expect(reasons).toHaveTextContent('Public company');
-            expect(reasons).toHaveTextContent('Remote');
+            // The place line already says it (issue #619).
+            expect(reasons).not.toHaveTextContent('Remote');
+            expect(jobEl).toHaveTextContent('San Francisco, CA · Remote');
             expect(reasons).toHaveTextContent('Score 4.2');
         });
 
@@ -317,7 +319,21 @@ describe('JobMatchPanel', () => {
             expect(link).not.toBeNull();
             const reasons = screen.getByTestId('org-reasons-7');
             expect(reasons).toHaveTextContent('Public company');
-            expect(reasons).toHaveTextContent('Remote');
+            // "Public · Remote" is the details line (issue #619).
+            expect(reasons).not.toHaveTextContent('Remote');
+            expect(orgEl).toHaveTextContent('Public · Remote');
+        });
+
+        test('a match whose only reason repeats its line has no reason row; no place prints no line (#619)', async () => {
+            await renderPanel('ok', { count: 1,
+                rankedJobs: [{...sampleJobMatch, location_text: '', is_remote: true, reasons: ['Remote']},
+                    {...sampleJobMatch, listing_id: 43, location_text: '', is_remote: false, reasons: ['Remote']}],
+                rankedOrgs: [{...sampleOrgMatch, reasons: ['Remote']}] });
+            expect(screen.queryByTestId('job-reasons-42')).not.toBeInTheDocument();
+            expect(screen.getByTestId('ranked-job-42').querySelector('small')).toHaveTextContent(/^Remote$/);
+            expect(screen.getByTestId('ranked-job-43').querySelector('small')).toBeNull();
+            expect(screen.getByTestId('job-reasons-43')).toHaveTextContent('Remote');
+            expect(screen.queryByTestId('org-reasons-7')).not.toBeInTheDocument();
         });
 
         test.each(['javascript:alert(1)', 'data:text/html,x', '/about', ''])(
@@ -695,8 +711,8 @@ describe('JobMatchPanel', () => {
             const explore = screen.getByTestId('action-explore_companies');
             expect(explore).toBeInTheDocument();
             expect(explore).toHaveClass('btn-primary');
-            expect(screen.getByTestId('action-suggest_company')).toHaveClass('btn-outline-info');
-            expect(screen.getByTestId('action-help')).toHaveClass('btn-outline-info');
+            expect(screen.getByTestId('action-suggest_company')).toHaveClass('btn-outline-primary');
+            expect(screen.getByTestId('action-help')).toHaveClass('btn-outline-primary');
         });
 
         test('source_disabled: shows appropriate copy and actions', async () => {
@@ -1044,7 +1060,7 @@ describe('JobMatchPanel combined states (#476)', () => {
         expect(screen.getByTestId('relaxation-preview').textContent).not.toContain('about');
         // The recommended first action is primary; the rest are secondary.
         expect(screen.getByTestId('action-chat')).toHaveClass('btn-primary');
-        expect(screen.getByTestId('action-explore_companies')).toHaveClass('btn-outline-info');
+        expect(screen.getByTestId('action-explore_companies')).toHaveClass('btn-outline-primary');
     });
 
     test('chat action becomes a secondary Focus assistant affordance while the panel is open', async () => {
@@ -1060,7 +1076,7 @@ describe('JobMatchPanel combined states (#476)', () => {
         const chat = screen.getByTestId('action-chat');
         expect(chat).toHaveTextContent('Focus assistant');
         expect(chat).toHaveAccessibleName('Focus assistant');
-        expect(chat).toHaveClass('btn-outline-info', 'job-match-focus-assistant');
+        expect(chat).toHaveClass('btn-outline-primary', 'job-match-focus-assistant');
         expect(chat).not.toHaveClass('btn-primary');
         const help = screen.getByTestId('action-help');
         expect(help).toHaveTextContent('View help');

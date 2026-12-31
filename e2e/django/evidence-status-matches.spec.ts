@@ -20,8 +20,8 @@ async function openMatches(page: Page) {
     await page.goto('/chat/');
     await expect(page.getByTestId('assistant-panel')).toBeVisible();
     // On a phone the assistant opens as a sheet over the page; the matches
-    // are read after going back to the results.
-    const back = page.getByTestId('assistant-back-to-results');
+    // are read after closing the sheet.
+    const back = page.locator('.assistant-panel--sheet [data-testid="assistant-close"]');
     if (await back.isVisible()) await back.click();
     await expect(page.getByTestId('ranked-job-matches')).toBeVisible();
     return page.getByTestId('job-match-panel');

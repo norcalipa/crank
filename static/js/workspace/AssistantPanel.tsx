@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 //
 // Assistant panel chrome (issue #472). Renders the header (title, context
-// line, minimize/close), the sheet-mode "Back to results" control, and the
+// line, minimize/menu/close), the sheet-mode "Back to results" control, and the
 // lazily-loaded chat behind a Suspense boundary. The chat module is only
 // imported on first open (React.lazy), and the `#job-search-chat` wrapper
 // preserves the 33 popup.css rules and the Django e2e selectors that key
@@ -46,8 +46,11 @@ const LoadMarker: React.FC = () => {
 };
 
 // Over a company's view, the sheet's first button says which page it returns
-// to: the view's own "Back to results" goes elsewhere (issue #486).
-function backLabel(context: WorkspaceContext | null): string {
+// to: the view's own "Back to results" goes elsewhere (issue #486). A page
+// without the rankings behind the sheet has nothing to go "back" to, so the
+// sheet offers Close there instead (issue #619).
+function backLabel(context: WorkspaceContext | null): string | null {
+    if (!document.getElementById('organization-list')) return null;
     const view = document.querySelector('[data-testid="company-view"]');
     if (!view) return 'Back to results';
     const id = context?.organizationId;
@@ -72,11 +75,14 @@ interface AssistantPanelProps {
         signedOutMessage?: string;
         accountKey?: string;
     };
+    // Sheet mode only: close the sheet and open the navigation drawer.
+    onMenu?: () => void;
 }
 
-const AssistantPanel: React.FC<AssistantPanelProps> = ({mode, context, authProps, autoFocusComposer = false}) => {
+const AssistantPanel: React.FC<AssistantPanelProps> = ({mode, context, authProps, autoFocusComposer = false, onMenu}) => {
     const line = contextLine(context);
     const entityLabel = describeWorkspaceContext(context);
+    const back = mode === 'sheet' ? backLabel(context) : null;
     // Clearing removes the strip, so focus moves to the panel heading rather
     // than being lost with the button (issue #479 a11y).
     const handleClear = () => {
@@ -88,11 +94,11 @@ const AssistantPanel: React.FC<AssistantPanelProps> = ({mode, context, authProps
             {/* Sheet mode: Back to results is the FIRST focusable control in
                 the sheet (issue #472 a11y contract), so it renders ahead of
                 the header in DOM order. */}
-            {mode === 'sheet' && (
+            {back !== null && (
                 <button type="button" className="btn btn-outline-light assistant-back-to-results"
                         onClick={closeAssistant} data-testid="assistant-back-to-results">
                     <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
-                    <span className="assistant-back-label">{backLabel(context)}</span>
+                    <span className="assistant-back-label">{back}</span>
                 </button>
             )}
             <div className="assistant-panel-header">
@@ -123,8 +129,18 @@ const AssistantPanel: React.FC<AssistantPanelProps> = ({mode, context, authProps
                         <i className="fa-solid fa-window-minimize" aria-hidden="true"></i>
                         <span className="assistant-panel-control-label" aria-hidden="true">Minimize</span>
                     </button>
-                    {/* The phone sheet has "Back to results" as its one exit. */}
-                    {mode !== 'sheet' && (
+                    {/* The top bar is behind the phone sheet, so the sheet
+                        carries its own way to the navigation (issue #619). */}
+                    {mode === 'sheet' && (
+                    <button type="button" className="btn btn-sm btn-outline-light assistant-panel-control assistant-panel-menu"
+                            onClick={onMenu} aria-label="Open navigation menu"
+                            data-testid="assistant-menu">
+                        <i className="fa-solid fa-bars" aria-hidden="true"></i>
+                        <span className="assistant-menu-label" aria-hidden="true">Menu</span>
+                    </button>
+                    )}
+                    {/* Where the sheet shows "Back to results", that is its one exit. */}
+                    {back === null && (
                     <button type="button" className="btn btn-sm btn-outline-light assistant-panel-control assistant-panel-control--close"
                             onClick={closeAssistant} aria-label="Close assistant"
                             data-testid="assistant-close">
