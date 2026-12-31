@@ -63,21 +63,26 @@ Measured in the same seeded app, on "Tern Analytics", signed out unless stated
 header, details and chips, score card, main column, evidence; from 43rem of
 *view* width the score card takes a 16rem column on the right (20rem from
 46rem), so it stays at the side beside a docked assistant. Up to 36rem the
-header controls come first and the name has its own row.
+header controls come first and the name has its own row; from there to 43rem
+they move above the name only when the name does not fit beside them.
 
 | Piece | Class | Notes |
 | --- | --- | --- |
-| Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, Back to results, Assistant slot. Up to 36rem of view width Back is first by CSS `order`, and on phones it is only as wide as its text; the heading stays first in the DOM because it takes focus. A name longer than `ACTION_NAME_MAX` is a 1.25rem heading at 28rem and below; a long joined name may break before an inner capital |
-| Back to results | `.company-view-back` | The same style as the Assistant entry |
-| Details row | `.company-view-details` | Funding round, office policy, type, website: a decorative icon, a hidden label, the value and its evidence badge. An item without a value is not rendered, and the type is said only when it is not for profit. Stacks at 28rem of view width |
-| Chips | `.company-view-chips` > `.crank-chips--wrap` | `EvidenceChips wrap`: all chips, wrapping, never "+N"; then "Checked <date>". No vesting chip (vesting has its own cell) |
+| Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, then `.company-view-controls` (Back to results and the Assistant slot, one item that wraps as one). Up to 36rem of view width, and on phones, the controls are first by CSS `order`; the heading stays first in the DOM because it takes focus. On phones Back is only as wide as its text. A name longer than `ACTION_NAME_MAX` is a 1.25rem heading below 46rem of view width; a long joined name may break before an inner capital |
+| Back to results | `.company-view-back` | The same style as the Assistant entry. Every outline button in the view has the same `#64748b` edge |
+| Details row | `.company-view-details` | Funding round, office policy, website: a decorative icon, a hidden label, the value and, for the first two, an evidence badge as tall as a chip. An item without a value is not rendered. Stacks up to 29.5rem of view width; from there to 43rem it is a two-column grid, so a badge arriving does not change how many items share a line |
+| Chips | `.company-view-chips` > `.crank-chips--wrap` | `EvidenceChips wrap`: all chips, wrapping, never "+N"; then "Checked <date>". No vesting chip (vesting has its own cell). While the record loads, the list row's own chips are shown |
 | Score card | `.popup-details-scores` | "Company score", "Rank N", `4.85 / 5`, the rankings bar, the preset, "Rated on N of M dimensions", per-dimension averages. Unranked: "Not ranked in this list", no figure and no bar |
-| Fact cells | `.company-view-cells` | A `dl`: 12px/600 label above the value |
-| Source notes | `.company-view-source-notes` | Under the fact cells, so they move neither the score card nor the actions: the sourced value where it differs from the shown one, or "Source covers US only" where the words match but the source is partial |
+| Fact cells | `.company-view-cells` | A `dl`: 12px/600 label above the value. Accelerated vesting, gives ratings and, for a non-profit only, type |
+| Source notes | `.company-view-source-notes` | Under the fact cells, so they move neither the score card nor the actions: "Office policy: source says “…”" where the sourced value differs from the shown one, or "Source covers US only" where the words match but the source is partial |
 | Signed out | `company-sign-in-cta` | One button, "Sign in to see your fit and open jobs". Fit, open jobs, their jump buttons and "suggest a value" are not rendered, and neither private endpoint is requested |
-| Loading | `CompanyDetailsSkeleton`, `.company-view-bone` | Shaped like details, chips and score card, with one score row per rated dimension, so the card stays put (within 4px at 1440, 1280 and 375 for the tested shapes). At 320px it can still move: 24px when a third chip takes a second line, about 10px when the company is opened by a link with no list row. `.company-view-badge-placeholder` reserves about the width of the longest badge while evidence loads, so a shorter badge lets what follows it move left |
+| Loading | `CompanyDetailsSkeleton`, `.company-view-bone` | Shaped like details, chips and score card, with the list row's chips and one bar per rated dimension, so the card and the main button stay put (within 4px for the tested companies at 1440 and 1280). At narrower widths they can still move: with a very long web address (up to 56px), when the company is opened by a link with no list row (up to 52px), and for a conflicting fact between about 804 and 810px of window width (28px). `.company-view-badge-placeholder` reserves 5.9rem while evidence loads, so a shorter badge lets what follows it move left |
 
-Above "Data Freshness & Sources" a pending suggestion is said once, by its chip.
+A fact has one badge. A conflicting observation takes the place of "Verified",
+"Stale" or "Profile data" there, with the field's name for screen readers, so it
+stays visible when the capped pending list leaves it out. Above "Data Freshness &
+Sources" a pending suggestion is not badged on its fact: the "Pending review"
+chip says it once.
 A source note may repeat a shown value only when the source says the same words
 but does not certify the profile value.
 

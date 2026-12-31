@@ -737,9 +737,8 @@ describe('CompanyDetails: header details, chips and score card (issue #619a)', (
     test('each detail has a decorative icon and a spoken label, and the https prefix is not shown', async () => {
         show(company(1, {url: 'https://company-1.example/', type: 'N'}));
         await loaded();
-        expect(screen.getByTestId('company-detail-type')).toHaveTextContent('Non-Profit Organization');
         for (const [key, label] of [['funding_round', 'Funding round: '], ['rto_policy', 'Office policy: '],
-            ['type', 'Type: '], ['url', 'Website: ']]) {
+            ['url', 'Website: ']]) {
             const item = screen.getByTestId(`company-detail-${key}`);
             expect(item.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
             expect(item.querySelector('.visually-hidden')?.textContent).toBe(label);
@@ -749,6 +748,26 @@ describe('CompanyDetails: header details, chips and score card (issue #619a)', (
         expect(link).toHaveAttribute('href', 'https://company-1.example/');
     });
 
+    test('a non-profit says its type in the fact cells, not in the details row the skeleton drew', async () => {
+        show(company(1, {type: 'N'}));
+        await loaded();
+        expect(screen.getByTestId('company-cell-type')).toHaveTextContent('TypeNon-Profit Organization');
+        expect(screen.queryByTestId('company-detail-type')).not.toBeInTheDocument();
+    });
+
+    test.each([
+        ['a ranked company draws one bar a dimension', 1, 'TABLE', 3],
+        ['an unranked company says so in the note that replaces it', undefined, 'P', 0],
+    ])('while scores load, %s', async (_case, ranking, tag, bars) => {
+        show(company(1, {ranking, rating_dimensions_covered: 3, rating_dimensions_total: 9}));
+        const scores = screen.getByTestId('scores-loading');
+        expect(scores.tagName).toBe(tag);
+        expect(scores).toHaveAttribute('aria-busy', 'true');
+        expect(scores).toHaveTextContent('Loading scores...');
+        expect(scores.querySelectorAll('.company-view-bone--row')).toHaveLength(bars);
+        await loaded();
+    });
+
     test('a detail without a value is not rendered', async () => {
         show(company(1, {funding_round: '', rto_policy: '', type: undefined, url: ''}));
         await loaded();
@@ -756,7 +775,7 @@ describe('CompanyDetails: header details, chips and score card (issue #619a)', (
     });
 
     test('no fact is printed twice above the evidence section', async () => {
-        // No accepted evidence, so no "Sourced value" note repeats a word of the value.
+        // No accepted evidence, so no "source says" note repeats a word of the value.
         show(company(1, {ranking: 1, avg_score: 4.85, avg_scores: []}), reply(provenance(1, {fields: []})));
         await loaded();
         const above = screen.getByTestId('popup-details-grid').textContent as string;
@@ -764,7 +783,7 @@ describe('CompanyDetails: header details, chips and score card (issue #619a)', (
             expect(above.split(text)).toHaveLength(2);
         }
         expect(above).not.toContain('Company (for profit)');
-        expect(screen.queryByTestId('company-detail-type')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('company-cell-type')).not.toBeInTheDocument();
         expect(screen.queryByText('Overall Score')).not.toBeInTheDocument();
         expect(screen.queryByText(/Vests/)).not.toBeInTheDocument();
     });

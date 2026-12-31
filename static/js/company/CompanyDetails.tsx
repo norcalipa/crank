@@ -137,13 +137,25 @@ export function sourceLimitWords(value: string, shownValue: string | undefined, 
     return countriesOnly ? `Source covers ${countries.join(', ')} only` : 'Source covers only part of the company';
 }
 
+/** Every chip, wrapping, then "Checked <date>"; the skeleton shows the list row's. */
+const CompanyChips: React.FC<{evidence: EvidenceSummaryData}> = ({evidence}) => (
+    <>
+        <EvidenceChips wrap evidence={evidence}/>
+        {evidence.last_verified_at && (
+            <span className="organization-checked">Checked {formatEvidenceDate(evidence.last_verified_at)}</span>
+        )}
+    </>
+);
+
 /**
  * Same shapes and heights as the loaded details, chips and score card, so the
  * card and the actions under it stay put when they arrive. `dimensions` is the
  * number of rated dimensions the list row promises, one score row each. A
  * company with no list row is `unranked`, and its card is much shorter.
  */
-export const CompanyDetailsSkeleton: React.FC<{dimensions?: number; unranked?: boolean}> = ({dimensions = 1, unranked}) => (
+export const CompanyDetailsSkeleton: React.FC<{
+    dimensions?: number; unranked?: boolean; evidence?: EvidenceSummaryData | null;
+}> = ({dimensions = 1, unranked, evidence}) => (
     <div className={`popup-details-grid company-view-skeleton${unranked ? ' company-view-skeleton--unranked' : ''}`}
          aria-hidden="true"
          style={{'--company-dimensions': Math.max(1, dimensions)} as React.CSSProperties}>
@@ -156,7 +168,7 @@ export const CompanyDetailsSkeleton: React.FC<{dimensions?: number; unranked?: b
                 ))}
             </ul>
             <div className="company-view-chips">
-                <span className="company-view-bone company-view-bone--chips"></span>
+                {evidence ? <CompanyChips evidence={evidence}/> : <span className="company-view-bone company-view-bone--chips"></span>}
             </div>
         </div>
         <div className="popup-details-scores">
@@ -168,6 +180,9 @@ export const CompanyDetailsSkeleton: React.FC<{dimensions?: number; unranked?: b
                 </>
             )}
             <span className="company-view-bone company-view-bone--label"></span>
+            {!unranked && Array.from({length: Math.max(1, dimensions)}, (_, index) => (
+                <span className="company-view-bone company-view-bone--row" key={index}></span>
+            ))}
         </div>
         <div className="popup-details-profile">
             <span className="company-view-bone company-view-bone--button"></span>
@@ -290,13 +305,14 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         const sameProfileValue = shownValue !== undefined && provenance.displayed_values?.[key] === shownValue;
         const agreeing = row?.agrees_with_displayed === true && sameProfileValue ? row : undefined;
         const status: EvidenceStatusKey = agreeing ? (agreeing.status || (agreeing.stale ? 'stale' : 'verified')) : 'profile';
-        // A pending suggestion is said once, by its chip.
-        const review = provenance.review_by_field?.[key];
+        // One badge a fact: a conflicting observation ("not verified") takes the place of the
+        // status, and a pending suggestion is said by its chip.
+        const conflicted = provenance.review_by_field?.[key] === 'conflicted';
         return (
             <>
                 {' '}
-                <EvidenceBadge status={status} fieldLabel={label} lastVerifiedAt={agreeing?.last_verified_at}/>
-                {review && review !== 'pending' && <>{' '}<EvidenceBadge status={review}/></>}
+                <EvidenceBadge status={conflicted ? 'conflicted' : status} fieldLabel={label}
+                               lastVerifiedAt={conflicted ? undefined : agreeing?.last_verified_at}/>
             </>
         );
     };
@@ -314,7 +330,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         const limit = sourceLimitWords(row.value, shownValue, row.scope);
         return (
             <p className="company-score-note" data-testid={`profile-differs-${key}`}>
-                {label}: {limit ?? `Sourced value: “${clip(row.value)}”`} (see Field evidence)
+                {label}: {limit ?? `source says “${clip(row.value)}”`} (see Field evidence)
             </p>
         );
     };
@@ -386,23 +402,13 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                             profileFieldBadges('funding_round', 'Funding Round', fundingRound))}
                         {rtoPolicy && detail('rto_policy', 'Office policy', 'fa-building', rtoPolicy,
                             profileFieldBadges('rto_policy', 'RTO Policy', rtoPolicy))}
-                        {type && detail('type', 'Type', 'fa-briefcase', type)}
                         {organization.url && detail('url', 'Website', 'fa-link',
                             website
                                 ? <a href={website} target="_blank" rel="noopener noreferrer">{organization.url.replace(/^https:\/\//i, '').replace(/\/$/, '')}</a>
                                 : organization.url)}
                     </ul>
                     <div className="company-view-chips" data-testid="company-view-chips">
-                        {chipsEvidence ? (
-                            <>
-                                <EvidenceChips wrap evidence={chipsEvidence}/>
-                                {chipsEvidence.last_verified_at && (
-                                    <span className="organization-checked">
-                                        Checked {formatEvidenceDate(chipsEvidence.last_verified_at)}
-                                    </span>
-                                )}
-                            </>
-                        ) : provenanceLoading && (
+                        {chipsEvidence ? <CompanyChips evidence={chipsEvidence}/> : provenanceLoading && (
                             <span className="company-view-bone company-view-bone--chips" aria-hidden="true"></span>
                         )}
                     </div>
@@ -433,13 +439,17 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                             Not ranked in this list
                         </p>
                     )}
-                    {loading ? (
+                    {loading && !ranked ? (
+                        <p className="company-score-note" aria-busy="true" data-testid="scores-loading">Loading scores...</p>
+                    ) : loading ? (
                         <table className="table table-dark" aria-busy="true" data-testid="scores-loading">
                             <tbody>
                                 {Array.from({length: Math.max(1, ratingCoverage?.covered ?? 1)}, (_, i) => (
                                     <tr key={i}>
-                                        <td className="w-75 text-body-secondary">{i === 0 ? 'Loading scores...' : '\u00a0'}</td>
-                                        <td className="text-end w-25">{'\u00a0'}</td>
+                                        <td className="w-75 text-body-secondary" colSpan={2}>
+                                            {i === 0 && <span className="visually-hidden">Loading scores...</span>}
+                                            <span className="company-view-bone company-view-bone--row" aria-hidden="true"></span>
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -505,6 +515,12 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                             <div data-testid="company-cell-gives_ratings">
                                 <dt>Gives Ratings</dt>
                                 <dd>{organization.gives_ratings ? 'Yes' : 'No'}</dd>
+                            </div>
+                        )}
+                        {type && (
+                            <div data-testid="company-cell-type">
+                                <dt>Type</dt>
+                                <dd>{type}</dd>
                             </div>
                         )}
                     </dl>

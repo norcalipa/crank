@@ -23,6 +23,8 @@ export interface CompanyViewProps {
     name?: string;
     // The rated dimensions the list row promises; sizes the loading score card.
     dimensions?: number;
+    // The list row's evidence counts: the chips are real while the record loads.
+    evidence?: CompanyDetailsOrganization['evidence'];
     isAuthenticated?: boolean;
     // See CompanyDetails.
     signInUrlTemplate?: string;
@@ -50,6 +52,7 @@ const CompanyView: React.FC<CompanyViewProps> = ({
     organization,
     name,
     dimensions,
+    evidence,
     isAuthenticated = false,
     signInUrlTemplate = '',
     onBack,
@@ -91,12 +94,14 @@ const CompanyView: React.FC<CompanyViewProps> = ({
                     <h2 id="organization-details-title" ref={headingRef} tabIndex={-1}
                         className={longName ? 'company-view-name--long' : undefined}>{heading}</h2>
                 </div>
-                <button type="button" className="company-view-back" data-testid="company-back"
-                        onClick={onBack}>
-                    <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
-                    {' '}Back to results
-                </button>
-                <span className="assistant-slot" data-assistant-slot="title"></span>
+                <div className="company-view-controls">
+                    <button type="button" className="company-view-back" data-testid="company-back"
+                            onClick={onBack}>
+                        <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
+                        {' '}Back to results
+                    </button>
+                    <span className="assistant-slot" data-assistant-slot="title"></span>
+                </div>
             </div>
             {status === 'not-found' ? (
                 <div className="card-body company-view-not-found" data-testid="company-not-found" role="status">
@@ -129,7 +134,7 @@ const CompanyView: React.FC<CompanyViewProps> = ({
                 <div className="card-body company-view-loading" data-testid="company-view-loading"
                      role="status" aria-busy="true">
                     <span className="visually-hidden">Loading company details…</span>
-                    <CompanyDetailsSkeleton dimensions={dimensions} unranked={name === undefined}/>
+                    <CompanyDetailsSkeleton dimensions={dimensions} unranked={name === undefined} evidence={evidence}/>
                 </div>
             )}
         </section>

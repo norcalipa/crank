@@ -318,7 +318,9 @@ describe('company view (issue #486)', () => {
         const phone = section.slice(section.indexOf('@media (max-width: 767.98px) {\n    .company-view {'));
         expect(phone).toMatch(/\.company-view \{\s*border:\s*0;\s*border-radius:\s*0;\s*background:\s*transparent;/);
         expect(phone).toMatch(/\.company-view-header\s*\{[^}]*flex-direction:\s*column;[^}]*padding:\s*0;/);
-        expect(phone).toMatch(/\.company-view-back\s*\{\s*order:\s*-1;\s*\}/);
+        // Back and the Assistant entry move as one item.
+        expect(phone).toMatch(/\.company-view-controls\s*\{\s*order:\s*-1;\s*\}/);
+        expect(rule('.company-view-controls')).toMatch(/display:\s*flex;\s*flex:\s*0 0 auto;/);
         expect(phone).not.toMatch(/\.company-view-back\s*\{[^}]*width:\s*100%/);
         expect(section).toMatch(/\[data-bs-theme\] \.homepage-container:has\(\.company-view\) \{\s*padding-top:\s*1rem;/);
         expect(rule('.company-view-header h2:focus')).toMatch(/outline:\s*none/);
@@ -454,7 +456,7 @@ describe('company view fit and open jobs (issue #486c)', () => {
     });
 
     test('the three figures stack as label / value rows when the view is narrow', () => {
-        expect(rule('.company-fit-figures')).toContain('repeat(3, minmax(0, 1fr))');
+        expect(rule('.company-fit-figures')).toContain('repeat(3, auto)');
         const narrow = section.slice(section.indexOf('@container company-view (max-width: 28rem) {\n    .company-fit-figures'));
         expect(narrow).toContain('grid-template-columns: minmax(0, 1fr)');
     });

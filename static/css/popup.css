@@ -5713,6 +5713,13 @@ span.priority-chip-button { cursor: default; }
     outline: none;
 }
 
+/* Back and the Assistant entry are one item, so a wrap never leaves one alone. */
+.company-view-controls {
+    display: flex;
+    flex: 0 0 auto;
+    gap: .5rem;
+}
+
 /* Back to results looks like the Assistant entry beside it. */
 .company-view-back {
     display: inline-flex;
@@ -5730,7 +5737,12 @@ span.priority-chip-button { cursor: default; }
     font-weight: 500;
 }
 
-/* Back and the Assistant entry beside it keep a 3:1 edge on the view. */
+/* One secondary style: every outline button in the view has the same 3:1 edge
+   as Back and the Assistant entry beside it. */
+.company-view .btn-outline-light {
+    --bs-btn-border-color: #64748b;
+}
+
 .company-view .company-view-back,
 .company-view .company-view-header .assistant-launcher {
     border-color: #64748b;
@@ -5910,6 +5922,12 @@ span.priority-chip-button { cursor: default; }
     border-color: transparent;
 }
 
+/* In the details row a badge is as tall as the chips under it. */
+.company-view .company-view-details .evidence-badge {
+    padding-block: 0;
+    line-height: 1.5;
+}
+
 /* Loading shapes, the same height as what replaces them. */
 .company-view-bone,
 .company-view-badge-placeholder {
@@ -5926,6 +5944,8 @@ span.priority-chip-button { cursor: default; }
 .company-view-bone--score { width: 6rem; height: 2.25rem; border-radius: 8px; }
 .company-view-bone--bar { width: 100%; height: 6px; }
 .company-view-bone--button { width: 18rem; height: 44px; border-radius: 8px; }
+.company-view-bone--row { width: 100%; height: .625rem; vertical-align: middle; }
+.company-view-skeleton .company-view-bone--row { margin-block: .19rem; }
 
 /* The loading score card is as tall as the loaded one: one score row for each
    rated dimension the list row promises. */
@@ -5976,13 +5996,15 @@ span.priority-chip-button { cursor: default; }
     }
 }
 
-@container company-view (max-width: 28rem) {
+@container company-view (max-width: 29.5rem) {
     .company-view .company-view-details {
         flex-direction: column;
         flex-wrap: nowrap;
         gap: .125rem;
     }
+}
 
+@container company-view (max-width: 28rem) {
     /* The caption has its own line, kept free while loading, so a third chip
        does not move the card. */
     .company-view .company-view-chips {
@@ -5993,8 +6015,10 @@ span.priority-chip-button { cursor: default; }
     .company-view .company-view-chips > .organization-checked {
         flex: 1 0 100%;
     }
+}
 
-    /* A very long name is a smaller heading, so it does not fill the screen. */
+/* A very long name is a smaller heading, so it does not fill the screen. */
+@container company-view (max-width: 45.99rem) {
     .company-view .company-view-header h2.company-view-name--long {
         font-size: 1.25rem;
     }
@@ -6006,6 +6030,27 @@ span.priority-chip-button { cursor: default; }
     .company-view:not(.company-view--compact) .company-view-identity {
         order: 1;
         flex-basis: 100%;
+    }
+}
+
+@container company-view (min-width: 36.01rem) and (max-width: 42.99rem) {
+    .company-view:not(.company-view--compact) .company-view-header {
+        flex-wrap: wrap-reverse;
+        align-items: start;
+    }
+
+    .company-view:not(.company-view--compact) .company-view-identity {
+        flex-basis: auto;
+        max-width: 100%;
+    }
+}
+
+/* One column wider than a phone: always two rows of details, whatever the
+   badges, so nothing under them moves as they arrive. */
+@container company-view (min-width: 29.51rem) and (max-width: 42.99rem) {
+    .company-view .company-view-details {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, max-content));
     }
 }
 
@@ -6053,7 +6098,7 @@ span.priority-chip-button { cursor: default; }
         align-self: stretch;
     }
 
-    .company-view-back {
+    .company-view-controls {
         order: -1;
     }
 
@@ -6206,7 +6251,7 @@ span.priority-chip-button { cursor: default; }
 /* Fit, company score and coverage: three numbers, each with its own label. */
 .company-fit-figures {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, auto);
     gap: .5rem .75rem;
     max-width: 32rem;
 }

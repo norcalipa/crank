@@ -4243,6 +4243,16 @@ describe('OrganizationList', () => {
             expect(row('Legacy Co')).toHaveTextContent('Rated on 70%');
         });
 
+        test('opening a row shows its evidence chips while the record loads', async () => {
+            global.fetch = jest.fn().mockImplementation(() => new Promise(() => {}));
+            render(<OrganizationList organizations={[{...evidenceOrgs[1], url: undefined, type: undefined}]}/>);
+            fireEvent.click(await screen.findByRole('button', {name: 'View company: Stale Co'}));
+            const loading = await screen.findByTestId('company-view-loading');
+            const chips = loading.querySelector('.company-view-chips')!;
+            expect(chips).toHaveTextContent('2 stale');
+            expect(chips).toHaveTextContent('Checked Feb 1, 2024');
+        });
+
         test('every row names its freshness under the chips, never wraps them, and the list has a header row', async () => {
             const withDates = [
                 {...organizations[0], id: 21, name: 'Dated Co', evidence: {verified: 1, stale: 0, unknown: 0, total: 1, fact_coverage: 1, last_verified_at: '2026-11-20T12:00:00Z', pending_review: 0}},

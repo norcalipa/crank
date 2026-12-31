@@ -2276,7 +2276,7 @@ test.describe('company view header and score card (issue #619a)', () => {
     });
 
     const LONG = /^View company: E2E Longname/;
-    // A company whose facts agree with the record, so no "Sourced value" note
+    // A company whose facts agree with the record, so no "source says" note
     // adds lines to the details row (the seeded Alpha and Beta have them).
     const openPlain = (page: Page) => page.locator('article[aria-label="View company: E2E Gamma Works"]')
         .locator('visible=true').first().click();

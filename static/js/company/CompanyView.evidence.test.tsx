@@ -120,6 +120,20 @@ describe('CompanyView evidence status (#473)', () => {
         'Accelerated Vesting': 'company-cell-accelerated_vesting',
     };
     const gridRow = (label: string) => screen.getByTestId(ROWS[label]);
+    // One badge a fact, so this also proves that nothing sits beside it.
+    const onlyBadge = (label: string) => {
+        const badges = gridRow(label).querySelectorAll('.evidence-badge');
+        expect(badges).toHaveLength(1);
+        return badges[0] as HTMLElement;
+    };
+    // A conflict is said at the fact itself, with the field's name for screen readers.
+    const expectConflictAtFact = (label: string) => {
+        const badge = onlyBadge(label);
+        expect(badge).toHaveClass('evidence-badge-conflicted');
+        expect(badge).toHaveTextContent('Conflicting observation');
+        expect(badge.querySelector('.visually-hidden')).toHaveTextContent(`${label}:`);
+        expect(badge).not.toHaveTextContent('last verified');
+    };
 
     test('the profile grid shows no status until evidence loads, then follows the field evidence', async () => {
         mockProvenance(() => ok(payload({
@@ -130,9 +144,8 @@ describe('CompanyView evidence status (#473)', () => {
         open();
         expect(gridRow('RTO Policy').querySelector('.evidence-badge')).toBeNull();
         await screen.findByTestId('coverage-summary');
-        const rto = gridRow('RTO Policy');
-        expect(rto.querySelector('.evidence-badge-stale')).toHaveTextContent('Stale');
-        expect(rto.querySelector('.evidence-badge-conflicted')).toHaveTextContent('Conflicting observation');
+        // The conflict takes the place of "Stale".
+        expectConflictAtFact('RTO Policy');
         expect(gridRow('Funding Round').querySelector('.evidence-badge-verified')).toHaveTextContent('Verified');
         expect(screen.getByTestId('popup-details-grid').querySelector('.evidence-badge-profile')).toBeNull();
     });
@@ -156,18 +169,18 @@ describe('CompanyView evidence status (#473)', () => {
         expect(screen.getByTestId('company-view-chips')).toHaveTextContent('Pending review');
     });
 
-    test('after an accepted correction the grid does not certify the profile value it contradicts', async () => {
+    test.each([false, true])('after an accepted correction the grid does not certify the profile value it contradicts (conflict: %s)', async (conflict) => {
         mockProvenance(() => ok(payload({
             fields: [field('rto_policy', {value: 'Hybrid', agrees_with_displayed: false})],
-            unverified_fields: [], pending_review: [],
+            unverified_fields: [], pending_review: [], review_by_field: conflict ? {rto_policy: 'conflicted'} : {},
         })));
         open();
         await screen.findByTestId('coverage-summary');
         const rto = gridRow('RTO Policy');
-        expect(rto.querySelector('.evidence-badge-verified')).toBeNull();
-        expect(rto.querySelector('.evidence-badge-profile')).toHaveTextContent('Profile data');
+        if (conflict) expectConflictAtFact('RTO Policy');
+        else expect(onlyBadge('RTO Policy')).toHaveTextContent('Profile data');
         const note = screen.getByTestId('profile-differs-rto_policy');
-        expect(note).toHaveTextContent('Office policy: Sourced value: “Hybrid” (see Field evidence)');
+        expect(note).toHaveTextContent('Office policy: source says “Hybrid” (see Field evidence)');
         // Under the fact cells, not in the details row above the score card.
         expect(rto).not.toContainElement(note);
         expect(screen.getByTestId('company-source-notes')).toContainElement(note);
@@ -192,7 +205,7 @@ describe('CompanyView evidence status (#473)', () => {
         open();
         await screen.findByTestId('coverage-summary');
         const note = screen.getByTestId('profile-differs-rto_policy');
-        expect(note).toHaveTextContent('Sourced value: “Remote-first company with offices in several cities and a l…”');
+        expect(note).toHaveTextContent('source says “Remote-first company with offices in several cities and a l…”');
         expect(note).not.toHaveTextContent('statement');
     });
 
@@ -203,9 +216,7 @@ describe('CompanyView evidence status (#473)', () => {
         })));
         open();
         await screen.findByTestId('coverage-summary');
-        const vesting = gridRow('Accelerated Vesting');
-        expect(vesting.querySelector('.evidence-badge-stale')).toHaveTextContent('Stale');
-        expect(vesting.querySelector('.evidence-badge-conflicted')).toHaveTextContent('Conflicting observation');
+        expectConflictAtFact('Accelerated Vesting');
     });
 
     test('Accelerated Vesting without evidence falls back to Profile data and matches boolean-ish evidence values', async () => {
@@ -229,23 +240,24 @@ describe('CompanyView evidence status (#473)', () => {
     });
 
     test.each([
-        ['RTO Policy', 'rto_policy', 'Remote-first', {rto_policy: 'Remote'}],
-        ['Funding Round', 'funding_round', 'Seed', {funding_round: 'Seed'}],
-        ['Accelerated Vesting', 'accelerated_vesting', 'No', {accelerated_vesting: 'No'}],
+        ['RTO Policy', 'rto_policy', 'Remote-first', {rto_policy: 'Remote'}, false],
+        ['RTO Policy', 'rto_policy', 'Remote-first', {rto_policy: 'Remote'}, true],
+        ['Funding Round', 'funding_round', 'Seed', {funding_round: 'Seed'}, false],
+        ['Accelerated Vesting', 'accelerated_vesting', 'No', {accelerated_vesting: 'No'}, false],
     ])('%s: a flag computed for another profile value than the grid shows is not honored', async (
-        label, key, evidence, provenanceShown,
+        label, key, evidence, provenanceShown, conflict,
     ) => {
         const listCodes: Record<string, unknown> = {rto_policy: 'H', funding_round: 'A', accelerated_vesting: true};
         mockProvenance(() => ok(payload({
             fields: [field(key, {value: evidence, agrees_with_displayed: true})],
             unverified_fields: [], pending_review: [], displayed_values: provenanceShown,
+            review_by_field: conflict ? {[key]: 'conflicted'} : {},
         })));
         open({organization: {...organization, [key]: listCodes[key]}});
         await screen.findByTestId('coverage-summary');
-        const row = gridRow(label);
-        expect(row.querySelector('.evidence-badge-verified')).toBeNull();
-        expect(row.querySelector('.evidence-badge-profile')).toHaveTextContent('Profile data');
-        expect(screen.getByTestId(`profile-differs-${key}`)).toHaveTextContent(`Sourced value: “${evidence}”`);
+        if (conflict) expectConflictAtFact(label);
+        else expect(onlyBadge(label)).toHaveTextContent('Profile data');
+        expect(screen.getByTestId(`profile-differs-${key}`)).toHaveTextContent(`source says “${evidence}”`);
     });
 
     test('a payload without displayed_values never certifies the grid value', async () => {
@@ -270,7 +282,7 @@ describe('CompanyView evidence status (#473)', () => {
         expect(vesting.querySelector('.evidence-badge-verified')).toBeNull();
         expect(vesting.querySelector('.evidence-badge-profile')).toHaveTextContent('Profile data');
         expect(screen.getByTestId('profile-differs-accelerated_vesting'))
-            .toHaveTextContent('Sourced value: “Yes, double-trigger”');
+            .toHaveTextContent('source says “Yes, double-trigger”');
     });
 
     test('a field without the agreement flag (older cached payload) never certifies the profile value', async () => {
@@ -368,16 +380,17 @@ describe('CompanyView evidence status (#473)', () => {
         consoleSpy.mockRestore();
     });
 
-    test('the profile grid derives status from stale when the payload has no status', async () => {
+    test.each([false, true])('the profile grid derives status from stale when the payload has no status (conflict: %s)', async (conflict) => {
         mockProvenance(() => ok(payload({
             fields: [field('rto_policy', {status: undefined, stale: true, review: undefined}),
                 field('funding_round', {status: undefined})],
-            unverified_fields: [], pending_review: [],
+            unverified_fields: [], pending_review: [], review_by_field: conflict ? {rto_policy: 'conflicted'} : {},
         })));
         open();
         await screen.findByTestId('coverage-summary');
-        expect(gridRow('RTO Policy').querySelector('.evidence-badge-stale')).not.toBeNull();
-        expect(gridRow('Funding Round').querySelector('.evidence-badge-verified')).not.toBeNull();
+        if (conflict) expectConflictAtFact('RTO Policy');
+        else expect(onlyBadge('RTO Policy')).toHaveClass('evidence-badge-stale');
+        expect(onlyBadge('Funding Round')).toHaveClass('evidence-badge-verified');
     });
 
     test('the no-observation note drops the curated-data claim when evidence exists', async () => {

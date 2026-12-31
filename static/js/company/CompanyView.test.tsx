@@ -1143,6 +1143,25 @@ describe('CompanyView states (issue #486)', () => {
         expect(skeleton.querySelectorAll('.company-view-bone--score, .company-view-bone--bar')).toHaveLength(unranked ? 0 : 2);
     });
 
+    test('loading shows the list row\'s own chips, so they take their lines before the record arrives', () => {
+        view({status: 'loading', organization: null, name: 'Rank Five', evidence: {
+            verified: 1, stale: 1, unknown: 5, total: 7, fact_coverage: 2,
+            last_verified_at: '2026-11-20T12:00:00Z', pending_review: 1,
+        }});
+        const chips = document.querySelector('.company-view-skeleton .company-view-chips')!;
+        expect(chips).toHaveTextContent('1 verified');
+        expect(chips).toHaveTextContent('1 stale');
+        expect(chips).toHaveTextContent('Pending review');
+        expect(chips).toHaveTextContent('Checked Nov 20, 2026');
+        expect(chips.querySelector('.company-view-bone')).toBeNull();
+    });
+
+    test.each([['Rank Five', 8, 8], ['Rank Five', undefined, 1], [undefined, 8, 0]])(
+        'loading for a row named %j with %s dimensions draws %s score bars', (name, dimensions, bars) => {
+            view({status: 'loading', organization: null, name, dimensions});
+            expect(document.querySelectorAll('.popup-details-scores .company-view-bone--row')).toHaveLength(bars);
+        });
+
     test('a long joined name may break before an inner capital, and keeps its accessible text', () => {
         view({organization: {...ranked, name: 'PricewaterhouseCoopers'}});
         const heading = screen.getByRole('heading', {level: 2});

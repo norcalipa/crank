@@ -100,14 +100,16 @@ for (const [width, height] of [[1280, 800], [375, 800]] as const) {
             const grid = dialog.getByTestId('popup-details-grid');
             const rto = grid.getByTestId('company-detail-rto_policy');
             await expect(rto).toContainText('Remote');
-            await expect(rto).toContainText('Stale');
-            await expect(rto).toContainText('Conflicting observation');
+            // One badge a fact: the conflict takes the place of "Stale".
+            await expect(rto.locator('.evidence-badge')).toHaveCount(1);
+            await expect(rto.locator('.evidence-badge')).toContainText('Conflicting observation');
+            await expect(rto).not.toContainText('Stale');
             await expect(rto).not.toContainText('Profile data');
             const funding = grid.getByTestId('company-detail-funding_round');
             await expect(funding).toContainText('Profile data');
             // The note sits under the fact cells, so it moves nothing above it.
             await expect(grid.getByTestId('company-source-notes').getByTestId('profile-differs-funding_round'))
-                .toContainText('Funding round: Sourced value: \u201cSeries B\u201d');
+                .toContainText('Funding round: source says \u201cSeries B\u201d');
             await expect(funding.getByTestId('profile-differs-funding_round')).toHaveCount(0);
             await expect(funding).not.toContainText('Verified');
             await expect(funding).not.toContainText('Stale');
