@@ -373,7 +373,7 @@ describe('OrganizationList', () => {
         });
 
         // Check that the popup is not visible initially
-        expect(screen.queryByText('Company (for profit)')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('popup-details-grid')).not.toBeInTheDocument();
 
         // Click on the first occurrence (table row) of the organization name
         fireEvent.click(screen.getAllByText('Organization 1')[0]);
@@ -383,7 +383,7 @@ describe('OrganizationList', () => {
 
         // Wait for the popup to appear
         await waitFor(() => {
-            expect(screen.getByText('Company (for profit)')).toBeInTheDocument();
+            expect(screen.getByTestId('popup-details-grid')).toBeInTheDocument();
         });
 
         // Back to results closes the view
@@ -392,7 +392,7 @@ describe('OrganizationList', () => {
 
         // Check that the view is closed
         await waitFor(() => {
-            expect(screen.queryByText('Company (for profit)')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('popup-details-grid')).not.toBeInTheDocument();
         });
     });
 
@@ -511,7 +511,7 @@ describe('OrganizationList', () => {
         fireEvent.click(screen.getAllByText('Organization 1')[0]);
 
         await waitFor(() => {
-            expect(screen.getByText('Company (for profit)')).toBeInTheDocument();
+            expect(screen.getByTestId('popup-details-grid')).toBeInTheDocument();
         });
         expect(screen.queryByTestId('suggest-company-modal')).not.toBeInTheDocument();
         expect(screen.getByTestId('company-view')).toBeInTheDocument();
@@ -1067,7 +1067,7 @@ describe('OrganizationList', () => {
 
             const cta = screen.getByTestId('company-sign-in-cta');
             expect(cta).toHaveAttribute('href', '/accounts/login/?next=%2F%3Fcompany%3D1');
-            expect(cta).toHaveTextContent('Sign in to ask about Organization 1');
+            expect(cta).toHaveTextContent('Sign in to see your fit and open jobs');
             expect(screen.queryByTestId('company-chat-cta')).not.toBeInTheDocument();
         });
 
@@ -2493,7 +2493,7 @@ describe('OrganizationList', () => {
             await screen.findByTestId('popup-details-grid');
             const fetched = (global.fetch as jest.Mock).mock.calls.map(([url]) => url);
             expect(fetched.filter((url) => url === '/api/organizations/9/')).toHaveLength(1);
-            expect(screen.getByRole('link', {name: 'https://org9.example.com'})).toBeInTheDocument();
+            expect(screen.getByRole('link', {name: 'org9.example.com'})).toBeInTheDocument();
         });
 
         describe('where the results land and which row takes focus (issue #486)', () => {
@@ -3647,7 +3647,7 @@ describe('OrganizationList', () => {
                 org1.resolveResponse({json: () => Promise.resolve({id: 1, name: 'Organization 1', type: 'C', url: 'https://org1.example.com'})});
             });
             expect(screen.queryByTestId('company-view')).not.toBeInTheDocument();
-            expect(screen.queryByText('Company (for profit)')).not.toBeInTheDocument();
+            expect(screen.queryByTestId('popup-details-grid')).not.toBeInTheDocument();
         });
 
         test('a failing slow details response is ignored once the user has left', async () => {
@@ -4241,6 +4241,16 @@ describe('OrganizationList', () => {
             expect(row('Unknown Co').querySelector('.organization-evidence')).not.toHaveTextContent('0 verified');
             expect(chips('Legacy Co')).toEqual(['?Never checked']);
             expect(row('Legacy Co')).toHaveTextContent('Rated on 70%');
+        });
+
+        test('opening a row shows its evidence chips while the record loads', async () => {
+            global.fetch = jest.fn().mockImplementation(() => new Promise(() => {}));
+            render(<OrganizationList organizations={[{...evidenceOrgs[1], url: undefined, type: undefined}]}/>);
+            fireEvent.click(await screen.findByRole('button', {name: 'View company: Stale Co'}));
+            const loading = await screen.findByTestId('company-view-loading');
+            const chips = loading.querySelector('.company-view-chips')!;
+            expect(chips).toHaveTextContent('2 stale');
+            expect(chips).toHaveTextContent('Checked Feb 1, 2024');
         });
 
         test('every row names its freshness under the chips, never wraps them, and the list has a header row', async () => {

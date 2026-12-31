@@ -2,7 +2,8 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import * as React from 'react';
 import {createRoot} from "react-dom/client";
-import CompanyView, {CompanyViewStatus} from './company/CompanyView';
+import CompanyView, {companyInitial, CompanyViewStatus} from './company/CompanyView';
+import {SCORE_SCALE, scoreBarPercent} from './company/CompanyDetails';
 import {CompanyDetailsOrganization, CorrectionSource} from './company/CompanyDetails';
 import {isCompanyId, parseCompanyId} from './company/companyId';
 import EvidenceChips from './evidence/EvidenceChips';
@@ -87,12 +88,8 @@ const commonCoverage = (organizations: Organization[]): string | null => {
 const shortPresetName = (name: string): string => name.replace(/\s+Algorithm$/i, '') || name;
 
 // Company scores run 0-5 (the score thresholds); the bar is that share, clamped.
-const SCORE_SCALE = 5;
-const scoreBarPercent = (score: number): number =>
-    Math.min(100, Math.max(0, (score / SCORE_SCALE) * 100));
 
-// The logo tile's stand-in: the company's first letter (no logo is stored).
-const companyInitial = (name: string): string => (name.trim().charAt(0) || '?').toUpperCase();
+
 
 interface RankingPreset {
     id: number;
@@ -146,6 +143,9 @@ interface CompanyViewState {
     organization: Organization | null;
     // Name of the list row while the record loads, so the heading is not blank.
     name?: string;
+    // The row's rated dimensions, so the loading score card has its height.
+    dimensions?: number;
+    evidence?: Organization['evidence'];
 }
 
 // Marks the history entry that opening a company added, so Back to results
@@ -1161,7 +1161,8 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
             this.setState({view: {id, status: 'ready', organization: row}});
             return true;
         }
-        this.setState({view: {id, status: 'loading', organization: null, name: row?.name}});
+        this.setState({view: {id, status: 'loading', organization: null, name: row?.name,
+            dimensions: row?.rating_dimensions_covered, evidence: row?.evidence}});
         this.loadRecord(id, row, generation);
         return true;
     };
@@ -1452,6 +1453,9 @@ class OrganizationList extends React.Component<OrganizationListProps, Organizati
                     status={view.status}
                     organization={view.organization as CompanyDetailsOrganization | null}
                     name={view.name}
+                    dimensions={view.dimensions}
+                    evidence={view.evidence}
+                    presetName={currentPreset && shortPresetName(currentPreset.name)}
                     isAuthenticated={signedIn}
                     signInUrlTemplate={this.props.signInUrlTemplate}
                     onBack={this.closeView}

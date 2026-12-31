@@ -120,13 +120,14 @@ describe('CompanyView', () => {
         );
         
         expect(screen.getByText('Test Organization')).toBeInTheDocument();
-        expect(screen.getByText('https://example.com')).toBeInTheDocument();
-        expect(screen.getByText('Company (for profit)')).toBeInTheDocument();
+        expect(screen.getByRole('link', {name: 'example.com'})).toBeInTheDocument();
+        // For profit is what nearly every company is, so it is not said.
+        expect(screen.queryByText('Company (for profit)')).not.toBeInTheDocument();
         expect(screen.getByText('Seed')).toBeInTheDocument();
         expect(screen.getByText('Remote')).toBeInTheDocument();
         expect(screen.getAllByText('Yes').length).toBe(2); // For gives_ratings and accelerated_vesting
-        expect(screen.getByText('5')).toBeInTheDocument(); // For ranking
-        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('85% of rating dimensions'); // fallback without dimension counts
+        expect(screen.getByTestId('company-rank')).toHaveTextContent('Rank 5');
+        expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 85% of dimensions'); // fallback without dimension counts
         // A named region, not a dialog; the heading takes focus on open.
         const region = screen.getByRole('region', {name: 'Test Organization'});
         expect(region).toHaveAttribute('data-testid', 'company-view');
@@ -245,7 +246,7 @@ describe('CompanyView', () => {
         );
         
         // Find the URL link
-        const urlLink = screen.getByText('https://testcompany.com');
+        const urlLink = screen.getByRole('link', {name: 'testcompany.com'});
         expect(urlLink).toBeInTheDocument();
         expect(urlLink.tagName).toBe('A');
         expect(urlLink).toHaveAttribute('href', 'https://testcompany.com/');
@@ -267,12 +268,9 @@ describe('CompanyView', () => {
             />
         );
         
-        // Check that the URL label exists but no link is rendered
-        expect(screen.getByText('URL:')).toBeInTheDocument();
-        const urlContainer = screen.getByText('URL:').parentElement?.nextElementSibling;
-        
-        // Don't expect empty string - just verify no anchor element exists
-        expect(urlContainer?.querySelector('a')).toBeNull();
+        // A value that is not there is not printed, label included (issue #573).
+        expect(screen.queryByTestId('company-detail-url')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Website:/)).not.toBeInTheDocument();
     });
 
     // Note: We're not testing overlay click behavior directly due to challenges with
@@ -780,16 +778,20 @@ describe('CompanyView', () => {
             expect(grid.querySelector('.popup-details-scores')).toBeInTheDocument();
         });
 
-        test('Rank and Rating coverage share one score card with the scores', () => {
+        test('the score card holds the score, its bar, the preset, rank and coverage', () => {
             renderAuthenticated(jest.fn());
             const card = screen.getByTestId('popup-details-score-card');
             expect(card).toHaveClass('popup-details-scores');
-            const rows = card.querySelectorAll('.popup-details-score-row');
-            expect(rows).toHaveLength(2);
-            expect(rows[0]).toHaveTextContent(`Rank:${mockOrganization.ranking}`);
-            expect(rows[1]).toHaveTextContent(`Rating coverage:${mockOrganization.profile_completeness.toFixed(0)}% of rating dimensions`);
+            expect(card).toHaveTextContent('Company score');
+            expect(card).toHaveTextContent('4.20 / 5');
+            expect(parseFloat((card.querySelector('.organization-score-bar > span') as HTMLElement).style.width)).toBeCloseTo(84);
+            expect(screen.getByTestId('company-rank')).toHaveTextContent(`Rank ${mockOrganization.ranking}`);
+            expect(screen.getByTestId('rating-coverage'))
+                .toHaveTextContent(`Rated on ${mockOrganization.profile_completeness.toFixed(0)}% of dimensions`);
+            // No preset was named, so no preset line.
+            expect(screen.queryByTestId('company-score-preset')).not.toBeInTheDocument();
             expect(screen.getByTestId('popup-details-grid').querySelector('.popup-details-profile'))
-                .not.toHaveTextContent('Rank:');
+                .not.toHaveTextContent('Rank');
         });
 
         test('modified clicks keep the link behavior', () => {
@@ -973,7 +975,9 @@ describe('CompanyView states (issue #486)', () => {
 
         const focusable = Array.from(document.querySelectorAll<HTMLElement>('a[href], button, [tabindex="0"]'));
         expect(focusable[0]).toBe(screen.getByRole('button', {name: 'Back to results'}));
-        expect(focusable[1]).toBe(screen.getByTestId('company-chat-cta'));
+        // The website sits in the header details, above the actions.
+        expect(focusable[1]).toBe(within(screen.getByTestId('company-detail-url')).getByRole('link'));
+        expect(focusable[2]).toBe(screen.getByTestId('company-chat-cta'));
         expect(screen.getByRole('heading', {level: 2})).toHaveAttribute('tabindex', '-1');
     });
 
@@ -1011,7 +1015,7 @@ describe('CompanyView states (issue #486)', () => {
     test('loading with no name yet says so, and makes no evidence request', () => {
         view({status: 'loading', organization: null});
 
-        expect(screen.getByRole('heading', {level: 2, name: 'Loading company…'})).toBeInTheDocument();
+        expect(screen.getByRole('heading', {level: 2, name: 'Loading…'})).toBeInTheDocument();
         expect(screen.getByTestId('company-view-loading')).toHaveTextContent('Loading company details');
         expect(screen.queryByTestId('popup-details-grid')).not.toBeInTheDocument();
         expect(global.fetch).not.toHaveBeenCalled();
@@ -1080,7 +1084,7 @@ describe('CompanyView states (issue #486)', () => {
         view({organizationId: 9, organization: unranked});
 
         expect(screen.getByTestId('not-ranked')).toHaveTextContent('Not ranked in this list');
-        expect(screen.queryByText('Rank:')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('company-rank')).not.toBeInTheDocument();
         expect(screen.queryByTestId('rating-coverage')).not.toBeInTheDocument();
         // With no breakdown and no overall score the card says so rather than showing NaN.
         await waitFor(() => expect(screen.getByTestId('no-scores')).toHaveTextContent('No scores recorded'));
@@ -1091,5 +1095,91 @@ describe('CompanyView states (issue #486)', () => {
         view({organization: {...ranked, name: longName}});
 
         expect(screen.getByRole('heading', {level: 2, name: longName})).toBeInTheDocument();
+    });
+
+    test('the tile is the decorative first letter; it is left out when there is no name or no company', () => {
+        const tile = () => document.querySelector('.company-view-tile');
+        const {rerender} = view({organization: {...ranked, name: ' rank five'}});
+        expect(tile()).toHaveTextContent('R');
+        expect(tile()).toHaveAttribute('aria-hidden', 'true');
+
+        const show = (props: Partial<React.ComponentProps<typeof CompanyView>>) => rerender(
+            <CompanyView organizationId={5} status="ready" organization={ranked} onBack={() => {}}
+                         onAsk={() => {}} onSuggestCorrection={() => {}} {...props}/>);
+        show({organization: {...ranked, name: '  '}});
+        expect(tile()).toHaveTextContent('?');
+        show({status: 'loading', organization: null, name: 'Loading Known'});
+        expect(tile()).toHaveTextContent('L');
+        // Before the name is known the empty tile holds its place.
+        show({status: 'loading', organization: null});
+        expect(tile()).toHaveTextContent('');
+        expect(tile()).toHaveAttribute('aria-hidden', 'true');
+        show({status: 'not-found', organization: null, name: 'Gone'});
+        expect(tile()).toBeNull();
+        show({status: 'error', organization: null, name: 'Gone'});
+        expect(tile()).toBeNull();
+    });
+
+    test('loading draws the shapes of the details, chips and score card', () => {
+        view({status: 'loading', organization: null, name: 'Rank Five'});
+        const loading = screen.getByTestId('company-view-loading');
+        expect(loading.querySelectorAll('.company-view-detail')).toHaveLength(3);
+        expect(loading.querySelector('.company-view-chips .company-view-bone')).toBeInTheDocument();
+        expect(loading.querySelector('.popup-details-scores')).toBeInTheDocument();
+    });
+
+    const reserved = () => (document.querySelector('.company-view-skeleton') as HTMLElement)
+        .style.getPropertyValue('--company-dimensions');
+
+    test.each([[undefined, '1'], [0, '1'], [8, '8']])('loading with %s promised dimensions reserves %s score rows', (dimensions, rows) => {
+        view({status: 'loading', organization: null, name: 'Rank Five', dimensions});
+        expect(reserved()).toBe(rows);
+    });
+
+    test.each([[undefined, true], ['Rank Five', false]])('loading for a row named %j draws the unranked card: %s', (name, unranked) => {
+        view({status: 'loading', organization: null, name});
+        const skeleton = document.querySelector('.company-view-skeleton')!;
+        expect(skeleton.classList.contains('company-view-skeleton--unranked')).toBe(unranked);
+        expect(skeleton.querySelectorAll('.company-view-bone--score, .company-view-bone--bar')).toHaveLength(unranked ? 0 : 2);
+    });
+
+    test('loading shows the list row\'s own chips, so they take their lines before the record arrives', () => {
+        view({status: 'loading', organization: null, name: 'Rank Five', evidence: {
+            verified: 1, stale: 1, unknown: 5, total: 7, fact_coverage: 2,
+            last_verified_at: '2026-11-20T12:00:00Z', pending_review: 1,
+        }});
+        const chips = document.querySelector('.company-view-skeleton .company-view-chips')!;
+        expect(chips).toHaveTextContent('1 verified');
+        expect(chips).toHaveTextContent('1 stale');
+        expect(chips).toHaveTextContent('Pending review');
+        expect(chips).toHaveTextContent('Checked Nov 20, 2026');
+        expect(chips.querySelector('.company-view-bone')).toBeNull();
+    });
+
+    test.each([['Rank Five', 8, 8], ['Rank Five', undefined, 1], [undefined, 8, 0]])(
+        'loading for a row named %j with %s dimensions draws %s score bars', (name, dimensions, bars) => {
+            view({status: 'loading', organization: null, name, dimensions});
+            expect(document.querySelectorAll('.popup-details-scores .company-view-bone--row')).toHaveLength(bars);
+        });
+
+    test('a long joined name may break before an inner capital, and keeps its accessible text', () => {
+        view({organization: {...ranked, name: 'PricewaterhouseCoopers'}});
+        const heading = screen.getByRole('heading', {level: 2});
+        expect(heading.textContent).toBe('PricewaterhouseCoopers');
+        expect(heading.querySelectorAll('wbr')).toHaveLength(1);
+        expect(heading.querySelector('wbr')!.previousSibling!.textContent).toBe('Pricewaterhouse');
+        expect(heading).not.toHaveClass('company-view-name--long');
+    });
+
+    test.each(['GitHub (Microsoft)', 'OpenTable (Booking Holdings)'])(
+        'assistive technology hears "%s" whole, not split at the <wbr>', (name) => {
+            view({organization: {...ranked, name}});
+            expect(screen.getByRole('heading', {level: 2})).toHaveAttribute('aria-label', name);
+            expect(screen.getByRole('region', {name})).toBeInTheDocument();
+        });
+
+    test.each([[40, false], [41, true]])('a name of %s characters is marked long: %s', (length, long) => {
+        view({organization: {...ranked, name: 'n'.repeat(length)}});
+        expect(screen.getByRole('heading', {level: 2}).classList.contains('company-view-name--long')).toBe(long);
     });
 });

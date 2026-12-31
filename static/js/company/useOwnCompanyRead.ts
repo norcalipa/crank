@@ -166,8 +166,10 @@ export function retryFrom(headingId: string, retry: () => void): void {
  * is why the movement is measured on screen rather than assumed.
  *
  * The position of what follows the section is read while rendering (before the
- * new content is in the page) and again after the commit. When the whole section
- * was above where the screen starts and what follows it moved, the page is
+ * new content is in the page) and again after the commit. That is the next
+ * section while any of it is on screen, else what follows the whole details grid:
+ * beside a taller score card the grid's end moves less than the section does.
+ * When the whole section was above where the screen starts and what follows it moved, the page is
  * scrolled by the same amount. On phones the sticky top bar covers the first
  * part of the screen, so the screen starts at the bottom of that bar: a section
  * that ends under it shows the reader nothing either.
@@ -182,21 +184,21 @@ export const coveredTop = (): number => {
 };
 
 export function useHoldReaderBelow(sectionRef: React.RefObject<HTMLElement>, dependency: unknown): void {
-    const before = React.useRef<{bottom: number; next: number; top: number} | null>(null);
+    const before = React.useRef<{bottom: number; anchor: Element | null; next: number; top: number} | null>(null);
     const section = sectionRef.current;
     if (section) {
         const bottom = section.getBoundingClientRect().bottom;
-        before.current = {
-            bottom,
-            next: section.nextElementSibling?.getBoundingClientRect().top ?? bottom,
-            top: coveredTop(),
-        };
+        const top = coveredTop();
+        const sibling = section.nextElementSibling;
+        const anchor = sibling && sibling.getBoundingClientRect().bottom > top
+            ? sibling : section.closest('.popup-details-grid')?.nextElementSibling ?? sibling;
+        before.current = {bottom, anchor, next: anchor?.getBoundingClientRect().top ?? bottom, top};
     }
     React.useLayoutEffect(() => {
         const element = sectionRef.current;
         const was = before.current;
         if (!element || !was) return;
-        const next = element.nextElementSibling?.getBoundingClientRect().top ?? element.getBoundingClientRect().bottom;
+        const next = was.anchor?.getBoundingClientRect().top ?? element.getBoundingClientRect().bottom;
         const moved = next - was.next;
         if (was.bottom <= was.top && Math.abs(moved) >= 1) window.scrollBy({top: moved, behavior: 'instant' as ScrollBehavior});
     }, [dependency, sectionRef]);

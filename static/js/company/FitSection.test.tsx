@@ -969,6 +969,40 @@ describe('Retry and the reader\'s place', () => {
         expect(scrollBy).not.toHaveBeenCalled();
     });
 
+    // Inside the details grid the next section can move further than the evidence below the grid,
+    // which a taller score card beside them holds back.
+    test.each([
+        ['the next section is above the screen too: what follows the grid is what is read', -20, 9],
+        ['the next section is still on screen: it is what is read', 300, 266],
+    ])('%s', (_case, siblingBottom, expected) => {
+        let grown = false;
+        rects.mockImplementation(function (this: Element) {
+            const after = this.getAttribute('data-part');
+            const top = after === 'sibling' ? (grown ? 266 : 0) : after === 'evidence' ? (grown ? 9 : 0) : 0;
+            const bottom = after === 'sibling' ? siblingBottom : this.tagName === 'SECTION' ? -100 : top;
+            return {top, bottom, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({})} as DOMRect;
+        });
+        const InGrid = ({value}: {value: number}) => {
+            const ref = React.useRef<HTMLElement>(null);
+            React.useLayoutEffect(() => {
+                if (value > 1) grown = true;
+            }, [value]);
+            useHoldReaderBelow(ref, value);
+            return (
+                <>
+                    <div className="popup-details-grid">
+                        <section ref={ref}>{value}</section>
+                        <div data-part="sibling">jobs</div>
+                    </div>
+                    <div data-part="evidence">evidence</div>
+                </>
+            );
+        };
+        const view = render(<InGrid value={1}/>);
+        view.rerender(<InGrid value={2}/>);
+        expect(scrollBy).toHaveBeenCalledWith({top: expected, behavior: 'instant'});
+    });
+
     test('a section that ends the page is measured by its own bottom', () => {
         const Last = ({value}: {value: number}) => {
             const ref = React.useRef<HTMLElement>(null);

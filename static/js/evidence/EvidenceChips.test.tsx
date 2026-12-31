@@ -82,3 +82,20 @@ describe('EvidenceChips', () => {
             .toHaveAttribute('title', 'First vesting comes in under one year.');
     });
 });
+
+describe('EvidenceChips in the company view (issue #619a)', () => {
+    const evidence = {verified: 2, stale: 1, unknown: 4, total: 7, fact_coverage: 3, last_verified_at: null, pending_review: 1};
+
+    test('wrap shows every chip and never a "+N" chip', () => {
+        const {container} = render(<EvidenceChips wrap evidence={evidence}/>);
+        expect(container.querySelector('.crank-chips')).toHaveClass('crank-chips--wrap');
+        expect(container.querySelectorAll('.crank-chip')).toHaveLength(4);
+        expect(container.querySelector('.crank-chip--more')).toBeNull();
+    });
+
+    test('a row keeps its folding chips', () => {
+        const {container} = render(<EvidenceChips evidence={evidence}/>);
+        expect(container.querySelector('.crank-chips')).not.toHaveClass('crank-chips--wrap');
+        expect(container.querySelectorAll('.crank-chip--more')).toHaveLength(3);
+    });
+});
