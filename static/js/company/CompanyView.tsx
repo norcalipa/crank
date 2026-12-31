@@ -28,8 +28,10 @@ export interface CompanyViewProps {
     isAuthenticated?: boolean;
     // See CompanyDetails.
     signInUrlTemplate?: string;
-    // Returns to the results. The view never closes itself.
+    // Returns to where the reader came from. The view never closes itself.
     onBack: () => void;
+    // Names that place when it is not the results below.
+    backLabel?: string;
     // Loads the record again after a failure.
     onRetry?: () => void;
     onAsk: () => void;
@@ -56,6 +58,7 @@ const CompanyView: React.FC<CompanyViewProps> = ({
     isAuthenticated = false,
     signInUrlTemplate = '',
     onBack,
+    backLabel = 'Back to results',
     onRetry,
     onAsk,
     onSuggestCorrection,
@@ -99,7 +102,7 @@ const CompanyView: React.FC<CompanyViewProps> = ({
                     <button type="button" className="company-view-back" data-testid="company-back"
                             onClick={onBack}>
                         <i className="fa-solid fa-arrow-left" aria-hidden="true"></i>
-                        {' '}Back to results
+                        {' '}{backLabel}
                     </button>
                     <span className="assistant-slot" data-assistant-slot="title"></span>
                 </div>

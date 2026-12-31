@@ -220,13 +220,91 @@ describe('WorkspaceShell', () => {
         });
     });
 
+    // The rankings behind the sheet: without them there is no "Back to results".
+    const addRankings = () => {
+        const list = document.createElement('div');
+        list.id = 'organization-list';
+        document.body.appendChild(list);
+    };
+
     test('focus moves into the sheet on open and returns to the launcher on close', async () => {
+        addRankings();
         renderShell();
         act(() => openAssistant());
         await waitFor(() => expect(screen.getByTestId('assistant-back-to-results')).toBeInTheDocument());
         await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('assistant-back-to-results')));
         act(() => closeAssistant());
         await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('assistant-launcher')));
+    });
+
+    test('without the rankings behind it, focus moves to the sheet\'s Close button (issue #619)', async () => {
+        renderShell();
+        act(() => openAssistant());
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('assistant-close')));
+        // A focus request in the sheet lands on the exit too, never on the
+        // Minimize button the sheet does not show.
+        await waitFor(() => expect(screen.getByTestId('assistant-composer')).toBeInTheDocument());
+        screen.getByTestId('assistant-composer').focus();
+        act(() => {
+            window.dispatchEvent(new CustomEvent('crank:assistant-focus'));
+        });
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('assistant-close')));
+    });
+
+    describe('the sheet\'s Menu button (issue #619)', () => {
+        // The top bar's toggle, inside the shell the sheet makes inert; it
+        // records what it saw at the moment it was asked to open the drawer.
+        const addToggle = () => {
+            const toggle = document.createElement('button');
+            toggle.setAttribute('data-nav-toggle', '');
+            const shell = document.querySelector<HTMLElement>('.app-shell')!;
+            shell.appendChild(toggle);
+            const seen: Array<{inert: boolean; focused: string | null; panel: boolean}> = [];
+            toggle.addEventListener('click', () => seen.push({
+                inert: shell.hasAttribute('inert'),
+                focused: (document.activeElement as HTMLElement).getAttribute('data-testid'),
+                panel: document.getElementById('assistant-panel') !== null,
+            }));
+            return seen;
+        };
+
+        test('closes the sheet, releases the page and focuses the pill before opening the drawer', async () => {
+            const seen = addToggle();
+            renderShell();
+            act(() => openAssistant());
+            fireEvent.click(await screen.findByTestId('assistant-menu'));
+            await waitFor(() => expect(seen).toHaveLength(1));
+            expect(seen[0]).toEqual({inert: false, focused: 'assistant-launcher', panel: false});
+            // An ordinary close afterwards does not open the drawer again.
+            act(() => openAssistant());
+            await waitFor(() => expect(screen.getByTestId('assistant-panel')).toBeInTheDocument());
+            act(() => closeAssistant());
+            await waitFor(() => expect(screen.queryByTestId('assistant-panel')).not.toBeInTheDocument());
+            expect(seen).toHaveLength(1);
+        });
+
+        test('returns to the pill, not a company heading, when a company opened under the sheet', async () => {
+            const seen = addToggle();
+            renderShell();
+            act(() => openAssistant());
+            await screen.findByTestId('assistant-menu');
+            const view = document.createElement('section');
+            view.setAttribute('data-testid', 'company-view');
+            view.setAttribute('data-organization-id', '3');
+            view.innerHTML = '<h1 id="organization-details-title" tabindex="-1">Acme</h1>';
+            document.querySelector('main')!.appendChild(view);
+            fireEvent.click(screen.getByTestId('assistant-menu'));
+            await waitFor(() => expect(seen).toHaveLength(1));
+            expect(seen[0].focused).toBe('assistant-launcher');
+        });
+
+        test('a page without a navigation toggle just closes the sheet', async () => {
+            renderShell();
+            act(() => openAssistant());
+            fireEvent.click(await screen.findByTestId('assistant-menu'));
+            await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('assistant-launcher')));
+            expect(screen.queryByTestId('assistant-panel')).not.toBeInTheDocument();
+        });
     });
 
     test('a focus request moves focus into the already-open assistant panel', async () => {

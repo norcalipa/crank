@@ -1,6 +1,6 @@
 # Copyright (c) 2024 Isaac Adams
 # Licensed under the MIT License. See LICENSE file in the project root for full license information.
-"""Low-cardinality New Relic telemetry for bounded agent operations.
+"""Low-cardinality telemetry for bounded agent operations.
 
 Telemetry is deliberately a separate boundary from application payloads.  The
 allowlist below contains only operational dimensions (stage, status, source
@@ -14,7 +14,7 @@ import functools
 import re
 from typing import Any, Mapping
 
-import newrelic.agent
+from crank import telemetry
 
 
 EVENT_NAMES = frozenset(
@@ -402,20 +402,21 @@ def event_attributes(event_name: str, attributes: Mapping[str, Any] | None = Non
 
 
 def record_event(event_name: str, attributes: Mapping[str, Any] | None = None) -> None:
-    """Best-effort New Relic event emission; telemetry never breaks work."""
+    """Best-effort event emission; telemetry never breaks work."""
     try:
-        newrelic.agent.record_custom_event(
-            "CrankOperation", event_attributes(event_name, attributes)
-        )
-    except Exception:  # pragma: no cover - vendor SDK defensive boundary
+        telemetry.emit("crank_operation", event_attributes(event_name, attributes))
+    except Exception:
         return
 
 
 def record_metric(name: str, value: float, attributes: Mapping[str, Any] | None = None) -> None:
     """Record a named metric with only stable dimensions."""
     try:
-        newrelic.agent.record_custom_metric(name, float(value))
-    except Exception:  # pragma: no cover - vendor SDK defensive boundary
+        telemetry.emit(
+            "crank_app",
+            {"record_type": "metric", "metric_name": name, "value": float(value)},
+        )
+    except Exception:
         return
 
 

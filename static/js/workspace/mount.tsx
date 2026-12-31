@@ -11,7 +11,9 @@
 import * as React from 'react';
 import {createRoot} from 'react-dom/client';
 import WorkspaceShell from './WorkspaceShell';
-import {installWorkspacePersistence} from './persistence';
+import {installWorkspacePersistence, savedVisibility} from './persistence';
+import {MATCHES_HASH} from './matchesReturn';
+import {currentMode} from './useWorkspaceLayout';
 import {
     installWorkspaceBridge,
     openAssistant,
@@ -59,6 +61,19 @@ export function surfaceFromPath(pathname: string): WorkspaceContext['surface'] {
     return 'rankings';
 }
 
+// On a phone the assistant covers the matches. It stays shut when the reader
+// is going back to them: "Back to job matches" without a history entry, or a
+// back/forward load of a tab that had closed it (issue #619).
+function returningToMatches(): boolean {
+    if (currentMode() !== 'sheet') {
+        return false;
+    }
+    const navigation = window.performance.getEntriesByType?.('navigation')[0] as
+        PerformanceNavigationTiming | undefined;
+    return window.location.hash === MATCHES_HASH
+        || (navigation?.type === 'back_forward' && savedVisibility() === 'closed');
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const host = document.getElementById('assistant-workspace');
     if (!host) {
@@ -83,13 +98,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const name = host.dataset.selectedCompanyName;
         setWorkspaceEntity(name ? {organizationId: selected, organizationName: name} : {organizationId: selected});
     }
+    // Read before persistence is installed: it writes the record again.
+    const keepShut = host.dataset.assistantPinned === 'true' && returningToMatches();
     installWorkspacePersistence();
     const root = createRoot(host);
     root.render(<WorkspaceShell authProps={authPropsFrom(host)}/>);
     // /chat/ is the pinned case of the shared workspace: the panel opens
     // docked (or as the viewport-appropriate placement) on load instead of
     // behind the launcher.
-    if (host.dataset.assistantPinned === 'true') {
+    if (host.dataset.assistantPinned === 'true' && !keepShut) {
         openAssistant();
     }
 });

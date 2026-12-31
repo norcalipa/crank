@@ -1347,7 +1347,7 @@ class ReleaseGateTelemetryTests(TestCase):
         self.addCleanup(cache.clear)
         events = []
         with override_settings(ASSISTANT_STATUS_CACHE_SECONDS=30), mock.patch(
-            "newrelic.agent.record_custom_event",
+            "crank.telemetry.emit",
             side_effect=lambda name, attributes: events.append(attributes),
         ):
             for _ in range(300):

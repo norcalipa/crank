@@ -554,7 +554,7 @@ describe('JobSearchChat', () => {
         test('sheet placement renders the Back-to-results microcopy instead of the beside-panel copy', async () => {
             await renderChat();
             expect(screen.getByTestId('empty-history')).toHaveTextContent(/Job Matches panel/i);
-            expect(screen.getByTestId('empty-history')).not.toHaveTextContent(/Tap Back to results/i);
+            expect(screen.getByTestId('empty-history')).not.toHaveTextContent(/on the Job Search page/i);
         });
 
         test('workspaceMode="sheet" renders directional Back-to-results microcopy (issue #472)', async () => {
@@ -563,7 +563,7 @@ describe('JobSearchChat', () => {
             setWorkspaceAccount({status: 'authenticated', key: 'tester'});
             render(<JobSearchChat workspaceMode="sheet"/>);
             await screen.findByTestId('empty-history');
-            expect(screen.getByTestId('empty-history')).toHaveTextContent(/Tap Back to results/i);
+            expect(screen.getByTestId('empty-history')).toHaveTextContent(/on the Job Search page/i);
             expect(screen.getByTestId('empty-history')).not.toHaveTextContent(/Job Matches panel/i);
         });
 

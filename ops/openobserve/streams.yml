@@ -1,0 +1,153 @@
+# Copyright (c) 2024 Isaac Adams
+# Licensed under the MIT License. See LICENSE file in the project root for full license information.
+#
+# Streams that `sync.py apply` creates, with typed fields, so a query on a field
+# nobody has sent yet returns nothing instead of an error. Field names are lower
+# case because OpenObserve stores them that way. `crank_operation` carries every
+# key in crank.services.monitoring._SAFE_KEYS (a test compares the two). A field's
+# type cannot be changed once the stream exists.
+streams:
+  # One span per request. OpenObserve adds the span's own columns on arrival.
+  - name: crank
+    type: traces
+    fields: {}
+  - name: crank_operation
+    type: logs
+    fields:
+      accepted_evidence_rows: Int64
+      action: Utf8
+      action_drop_reasons: Utf8
+      actions_dropped: Int64
+      active_listings: Int64
+      adapter_version: Utf8
+      attempt: Int64
+      availability_state: Utf8
+      cached: Boolean
+      capability: Utf8
+      cited_ids_count: Int64
+      collapsed_sources: Int64
+      completion_tokens: Int64
+      confirmed: Boolean
+      corrections_pending: Int64
+      correlation_id: Utf8
+      deadline_reached: Boolean
+      decision: Utf8
+      deferred_backoff: Int64
+      deferred_budget: Int64
+      duplicate_skipped: Int64
+      duration_ms: Int64
+      eligible: Int64
+      employers_resolved: Int64
+      employers_unresolved: Int64
+      empty_result: Boolean
+      enabled_sources: Int64
+      errors: Int64
+      estimated_cost_usd: Float64
+      event_name: Utf8
+      eventtype: Utf8
+      evidence_oldest_verified_days: Float64
+      evidence_stale_rows: Int64
+      failed: Int64
+      failure_stage: Utf8
+      field_claims_pending: Int64
+      freshness_seconds: Float64
+      healthy: Boolean
+      inventory_nonempty: Boolean
+      items_failed: Int64
+      items_seen: Int64
+      items_succeeded: Int64
+      job_match_count: Int64
+      jobs_total: Int64
+      keys_deleted: Int64
+      latency_bucket: Utf8
+      latency_ms: Int64
+      listings_closed: Int64
+      listings_deleted: Int64
+      listings_expired: Int64
+      listings_ingested: Int64
+      listings_rejected: Int64
+      listings_updated: Int64
+      matches_persisted: Int64
+      model: Utf8
+      observations_conflicted: Int64
+      observations_pending: Int64
+      oldest_due_age_hours: Float64
+      oldest_queued_age_seconds: Float64
+      oldest_source_age_hours: Float64
+      organization_match_count: Int64
+      organizations_active: Int64
+      organizations_total: Int64
+      organizations_with_evidence: Int64
+      origin: Utf8
+      outbox_oldest_age_seconds: Float64
+      outbox_pending: Int64
+      page_context: Utf8
+      partial: Int64
+      phase: Utf8
+      processed: Int64
+      prompt_tokens: Int64
+      provider: Utf8
+      provider_error_class: Utf8
+      publication_lag_count: Int64
+      publication_lag_max_seconds: Float64
+      publication_match_lag_seconds: Float64
+      queued_runs: Int64
+      reason_code: Utf8
+      repeated_failure_sources: Int64
+      result_count: Int64
+      results: Boolean
+      retry: Boolean
+      run_id: Int64
+      run_type: Utf8
+      scanned: Int64
+      scheduled: Int64
+      scope: Utf8
+      seconds_to_first_result: Int64
+      skipped: Int64
+      skipped_fresh: Int64
+      skipped_policy: Int64
+      source_key: Utf8
+      source_kind: Utf8
+      sources_deferred: Int64
+      sources_eligible: Int64
+      sources_failed: Int64
+      sources_skipped: Int64
+      sources_succeeded: Int64
+      sources_total: Int64
+      stage: Utf8
+      stale: Int64
+      stale_discarded: Int64
+      stale_sources: Int64
+      state: Utf8
+      status: Utf8
+      succeeded: Int64
+      surface: Utf8
+      tool: Utf8
+      tools_called: Int64
+      total_tokens: Int64
+      turns: Int64
+      turns_to_first_result: Int64
+      turns_without_result: Int64
+      unregistered_adapter_sources: Int64
+      unresolved_employers: Int64
+      users_failed: Int64
+      users_succeeded: Int64
+      users_total: Int64
+      users_without_generation: Int64
+  # record_type is error, log, metric, heartbeat or agent_run.
+  - name: crank_app
+    type: logs
+    fields:
+      record_type: Utf8
+      metric_name: Utf8
+      value: Float64
+  # Written by the vitals sidecar in openobserve.yml every five minutes.
+  - name: host_vitals
+    type: logs
+    fields:
+      root_used: Int64
+      root_free: Int64
+      telemetry_used: Int64
+      telemetry_free: Int64
+      mem_available: Int64
+      load1: Float64

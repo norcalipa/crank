@@ -20,8 +20,8 @@ async function openMatches(page: Page) {
     await page.goto('/chat/');
     await expect(page.getByTestId('assistant-panel')).toBeVisible();
     // On a phone the assistant opens as a sheet over the page; the matches
-    // are read after going back to the results.
-    const back = page.getByTestId('assistant-back-to-results');
+    // are read after closing the sheet.
+    const back = page.locator('.assistant-panel--sheet [data-testid="assistant-close"]');
     if (await back.isVisible()) await back.click();
     await expect(page.getByTestId('ranked-job-matches')).toBeVisible();
     return page.getByTestId('job-match-panel');
@@ -37,7 +37,10 @@ function orgCard(page: Page, name: string) {
 async function figureRows(page: Page) {
     return page.locator('#job-match-panel .job-match-card').evaluateAll((cards) => cards.map((card) => {
         const box = (el: Element) => { const r = el.getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom}; };
-        const labels = Array.from(card.querySelectorAll('.job-match-figure-label')).map(box);
+        // Only drawn labels have geometry: from 42rem they are printed once above the list
+        // and each row's own are clipped for screen readers.
+        const labels = Array.from(card.querySelectorAll('.job-match-figure-label')).map(box)
+            .filter((label) => label.r - label.l > 2);
         const values = Array.from(card.querySelectorAll('.job-match-figure-value')).map(box);
         const style = getComputedStyle(card);
         const inner = box(card);
@@ -46,6 +49,8 @@ async function figureRows(page: Page) {
         const hit = (a: typeof inner, b: typeof inner) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
         const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
         return {
+            // Beside each other on a narrow panel: the value starts on its label's line.
+            detached: labels.filter((label, i) => Math.abs(label.b - values[i].b) > 6).length,
             figures: values.length,
             overlaps: labels.filter((label) => values.some((value) => hit(label, value))).length,
             outside: [...labels, ...values].filter((r) => r.l < inner.l - 0.5 || r.r > inner.r + 0.5).length,
@@ -68,7 +73,7 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
             const jobChip = page.getByTestId('ranked-job-matches').getByTestId('requirement-work_location.modes').first();
             await expect(jobChip).toHaveAttribute('data-status', 'match');
             await expect(jobChip).toHaveAttribute('data-evidence-state', 'sourced');
-            await expect(jobChip).toContainText('Work mode · Sourced, not confirmed');
+            await expect(jobChip).toContainText('Remote · Sourced, not confirmed');
             await expect(jobChip).toHaveClass(/job-match-chip--unverified/);
             await expect(jobChip.locator('.evidence-badge-verified')).toHaveCount(0);
 
@@ -77,10 +82,10 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
             const betaChip = orgCard(page, 'E2E Beta Labs').getByTestId('requirement-work_location.modes');
             await expect(betaChip).toHaveAttribute('data-status', 'match');
             await expect(betaChip).toHaveAttribute('data-evidence-state', 'stale');
-            await expect(betaChip).toContainText(/Work mode · ! Stale \(last verified [A-Z][a-z]{2} \d{1,2}, \d{4}\)/);
+            await expect(betaChip).toContainText(/Remote · ! Stale \(last verified [A-Z][a-z]{2} \d{1,2}, \d{4}\)/);
             await expect(betaChip).toHaveClass(/job-match-chip--unverified/);
             await expect(betaChip.locator('.evidence-badge-verified')).toHaveCount(0);
-            await expect(betaChip).toHaveAttribute('aria-label', /^Work mode: match, Stale, last verified /);
+            await expect(betaChip).toHaveAttribute('aria-label', /^Work mode: Remote: match, Stale, last verified /);
 
             // Gamma has no fact at all: a plain unknown chip.
             const gammaChip = orgCard(page, 'E2E Gamma Works').getByTestId('requirement-work_location.modes');
@@ -92,14 +97,18 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
             const rows = await figureRows(page);
             expect(rows.length).toBeGreaterThan(0);
             for (const row of rows) {
-                expect(row).toEqual({figures: 3, overlaps: 0, outside: 0, aligned: expect.any(Number)});
-                expect(row.aligned).toBeLessThanOrEqual(1);
+                expect(row).toEqual({
+                    detached: expect.any(Number), figures: 3, overlaps: 0, outside: 0, aligned: expect.any(Number),
+                });
+                // Wide: stacked in equal columns, values on one line. Narrow:
+                // each value beside its label.
+                if (width >= 1280) expect(row.aligned).toBeLessThanOrEqual(1);
+                else expect(row.detached).toBe(0);
             }
-            // On a narrow panel the qualifier wraps to its own line, so the
-            // separator is dropped instead of starting that line.
+            // The separator stays with the label, so it never starts a line.
             const separator = betaChip.locator('.job-match-chip-sep');
-            if (width >= 1280) await expect(separator).toBeVisible();
-            else await expect(separator).toBeHidden();
+            await expect(separator).toBeVisible();
+            expect(await separator.evaluate((sep) => sep.parentElement!.textContent)).toContain('Remote ·');
 
             // The terms on the cards are defined on this page too.
             const legend = page.getByTestId('job-match-legend');
@@ -108,8 +117,8 @@ for (const [width, height] of [[1280, 800], [375, 800], [320, 700]] as const) {
                 await expect(legend).toContainText(term);
             }
             await expectNoHorizontalOverflow(page);
-            await expect(panel.locator('.job-match-figure-label').first()).toHaveText('Average rating');
-            await expect(panel.locator('.job-match-figure-label').nth(2)).toHaveText('Requirement coverage');
+            await expect(panel.locator('.job-match-figure-label > .visually-hidden').first()).toHaveText('Average rating');
+            await expect(panel.locator('.job-match-figure-label > .visually-hidden').nth(2)).toHaveText('Requirement coverage');
             await expect(page.getByTestId('evidence-changed-notice')).toHaveCount(0);
             await expectNoHorizontalOverflow(page);
         });

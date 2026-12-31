@@ -76,7 +76,7 @@ export function Transcript({
                         <p className="empty-history-note small mb-3">
                             <i className="fa-solid fa-circle-info me-1"></i>
                             {workspaceMode === 'sheet'
-                                ? 'Tap Back to results to view job-match status and results.'
+                                ? 'Job-match status and results are on the Job Search page.'
                                 : 'Job-match status and results appear in the Job Matches panel.'}
                         </p>
                         <button type="button" className="btn btn-primary empty-history-cta"

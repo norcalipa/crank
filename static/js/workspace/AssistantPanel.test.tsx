@@ -13,8 +13,17 @@ jest.mock('../JobSearchChat', () => ({
     default: () => <section data-testid="job-search-chat">chat</section>,
 }));
 
+// The rankings behind the sheet: without them there is no "Back to results".
+const addRankings = () => {
+    const list = document.createElement('div');
+    list.id = 'organization-list';
+    document.body.appendChild(list);
+};
+
 beforeEach(() => {
     resetWorkspaceForTests();
+    document.getElementById('organization-list')?.remove();
+    addRankings();
 });
 
 describe('AssistantPanel', () => {
@@ -88,6 +97,18 @@ describe('AssistantPanel', () => {
         unmount();
         render(<AssistantPanel mode="docked" context={null}/>);
         expect(screen.queryByTestId('assistant-back-to-results')).not.toBeInTheDocument();
+    });
+
+    test('on Job Search the sheet\'s exit is named for the matches behind it (issue #619)', () => {
+        document.querySelectorAll('#organization-list').forEach((element) => element.remove());
+        const matches = document.createElement('div');
+        matches.id = 'job-match-panel';
+        document.body.appendChild(matches);
+        render(<AssistantPanel mode="sheet" context={null}/>);
+        const exit = screen.getByRole('button', {name: 'Back to job matches'});
+        expect(exit).toHaveTextContent('Job matches');
+        expect(exit).toHaveAttribute('data-testid', 'assistant-close');
+        matches.remove();
     });
 
     describe('the sheet\'s first button over a company view (issue #486)', () => {
@@ -226,5 +247,32 @@ describe('AssistantPanel priorities section (issue #480)', () => {
         setWorkspaceAccount({status: 'authenticated', key: 'u'});
         render(<AssistantPanel mode="docked" context={null}/>);
         expect(await screen.findByTestId('priorities-sidebar')).toBeInTheDocument();
+    });
+});
+
+describe('the sheet\'s exits (issue #619)', () => {
+    test('without the rankings behind it the sheet shows Close instead of Back, and Close closes it', () => {
+        document.getElementById('organization-list')?.remove();
+        setWorkspaceContext({surface: 'chat'});
+        render(<AssistantPanel mode="sheet" context={null}/>);
+        expect(screen.queryByTestId('assistant-back-to-results')).not.toBeInTheDocument();
+        const close = screen.getByRole('button', {name: 'Close assistant'});
+        fireEvent.click(close);
+        expect(getWorkspaceSnapshot().visibility).toBe('closed');
+    });
+
+    test.each([true, false])('every phone sheet has a named Menu button (rankings behind it: %s)', (rankings) => {
+        if (!rankings) document.getElementById('organization-list')?.remove();
+        const onMenu = jest.fn();
+        render(<AssistantPanel mode="sheet" context={null} onMenu={onMenu}/>);
+        const menu = screen.getByRole('button', {name: 'Open navigation menu'});
+        expect(menu).toHaveTextContent('Menu');
+        fireEvent.click(menu);
+        expect(onMenu).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(['docked', 'drawer'] as const)('%s mode has no Menu button', (mode) => {
+        render(<AssistantPanel mode={mode} context={null}/>);
+        expect(screen.queryByTestId('assistant-menu')).not.toBeInTheDocument();
     });
 });

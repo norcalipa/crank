@@ -35,7 +35,7 @@ async function openStoredMatches(page: Page) {
     // that to be over so it cannot land after the press under test.
     await expect(page.getByTestId('assistant-panel')).toBeVisible();
     await expect(page.getByTestId('chat-loading')).toHaveCount(0);
-    const back = page.getByTestId('assistant-back-to-results');
+    const back = page.locator('.assistant-panel--sheet [data-testid="assistant-close"]');
     if (await back.isVisible()) await back.click();
     await page.waitForLoadState('networkidle');
     await expect(page.getByTestId('ranked-job-matches')).toBeVisible();

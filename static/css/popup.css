@@ -12,6 +12,8 @@
        768px keeps a generous workspace beside it (visual review #472 round 2,
        item 5). */
     --assistant-drawer-width: clamp(340px, 42vw, 400px);
+    /* A panel opened over the page's own rows (the Job Search legend). */
+    --z-popover: 10;
     --z-assistant: 1050;
 
     /* Shared stacking-layer tokens (issue #464). Navigation chrome, blocking
@@ -1523,37 +1525,67 @@ body.app-nav-drawer-open {
     min-width: 44px;
 }
 
+/* One link colour (issue #619): the panel's secondary actions are blue
+   outlines in the link blue. */
+#job-match-panel .btn-outline-primary {
+    --bs-btn-color: #93c5fd;
+    --bs-btn-border-color: rgba(147, 197, 253, .7);
+    --bs-btn-hover-color: #bfdbfe;
+    --bs-btn-hover-bg: rgba(147, 197, 253, .12);
+    --bs-btn-hover-border-color: #93c5fd;
+    --bs-btn-active-color: #bfdbfe;
+    --bs-btn-active-bg: rgba(147, 197, 253, .18);
+    --bs-btn-active-border-color: #93c5fd;
+    --bs-btn-disabled-color: #93c5fd;
+    --bs-btn-disabled-border-color: rgba(147, 197, 253, .7);
+    --bs-btn-focus-shadow-rgb: 147, 197, 253;
+}
+
 /* Issue #469 re-critique: while the assistant panel is open, the match
    panel's "chat" action degrades to a secondary "Focus assistant"
-   affordance — a subtle outline with cyan text on the dark card, distinctly
-   quieter than the primary action (contrast remains >= 4.5:1 on the dark
-   surface; target size still >= 44px via the .btn rule above). */
+   affordance, with a fainter border than its neighbours (the label stays in
+   the link blue; target size still >= 44px via the .btn rule above). */
 #job-match-panel .job-match-actions .job-match-focus-assistant {
-    --bs-btn-color: #67e8f9;
-    --bs-btn-border-color: rgba(103, 232, 249, .55);
-    --bs-btn-hover-color: #a5f3fc;
-    --bs-btn-hover-bg: rgba(103, 232, 249, .12);
-    --bs-btn-hover-border-color: rgba(103, 232, 249, .8);
-    --bs-btn-active-color: #a5f3fc;
-    --bs-btn-active-bg: rgba(103, 232, 249, .18);
-    --bs-btn-active-border-color: rgba(103, 232, 249, .9);
-    --bs-btn-focus-shadow-rgb: 103, 232, 249;
+    --bs-btn-border-color: rgba(147, 197, 253, .4);
 }
 
 /* Issue #469 round-2 critique: match-name links were a single text line
-   relying on cyan color alone. Give each name a >=44px hit target and an
-   underline affordance so interactivity never depends on color. */
+   relying on color alone. Each link gets an underline, so interactivity never
+   depends on color, and a >=44px hit area. The area is a layer over the link
+   (issue #619), not padding: a focus ring hugs the words, and nothing that
+   comes later in the row is painted over it. */
 #job-match-panel .job-match-name {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
+    display: inline-block;
+    position: relative;
+    line-height: 1.5rem;
+    color: #93c5fd;
     text-decoration: underline;
     text-underline-offset: 3px;
     overflow-wrap: anywhere;
 }
+#job-match-panel .job-match-name::after { content: ''; position: absolute; inset: -.625rem 0; min-width: 44px; }
+
+#job-match-panel :is(.job-match-company, .job-match-website) {
+    font-size: .875rem;
+}
+/* The second link's area reaches down over facts that hold nothing to press. */
+#job-match-panel .job-match-website::after { inset-block: 0 -1.25rem; }
+#job-match-panel .job-match-company { line-height: 1.25rem; }
+/* With a mouse, a job row's title and company areas meet between the two
+   lines; on touch each keeps a full 44px, one above the other. */
+#job-match-panel [data-testid='ranked-job-matches'] .job-match-title.job-match-name::after { inset-block: -.625rem -.125rem; }
+#job-match-panel .job-match-company::after { inset-block: -.125rem -.75rem; }
+@media (pointer: coarse) {
+    #job-match-panel [data-testid='ranked-job-matches'] .job-match-title.job-match-name::after { inset-block: -.625rem; }
+    #job-match-panel .job-match-company { line-height: 1.5rem; }
+    #job-match-panel .job-match-company::after { inset: 0 0 -1.25rem; }
+}
+
+.job-match-title:not(a) { line-height: 1.5rem; }
 
 #job-match-panel .job-match-name:hover,
 #job-match-panel .job-match-name:focus-visible {
+    color: #bfdbfe;
     text-decoration-thickness: 2px;
 }
 
@@ -1624,22 +1656,330 @@ body.app-nav-drawer-open {
     outline-offset: 2px;
 }
 
-/* Desktop layout: constrain and center the panel inside a large canvas so the
-   three-figure/three-chip rows never clip and the content reads coherently
-   from 768px up; balanced inline margins center it instead of left-weighting
-   against an empty right gutter. */
+/* The panel fills the page's column, from the title's left edge (issue #619). */
 #job-match-panel {
-    max-width: 46rem;
-    margin-inline: auto;
     /* The panel is narrower at 768px (beside the assistant) than on a 375px
-       phone, so its figure and chip rows size to the panel, not the viewport. */
+       phone, so its rows size to the panel, not the viewport. */
     container: job-match / inline-size;
 }
 
 /* Consistent vertical rhythm: notices, timestamp, and section headings no
    longer sit flush against each other or the results. */
+/* The sign-in button on Job Search keeps the 44px target. */
+[data-testid='job-search-sign-in-cta'] {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
+/* Figures (issue #473; compact rows, issue #619): each is a label and its
+   value with an explicit scale (/5, /100, %). A narrow panel prints a short
+   label beside each value. From 42rem the values sit in equal columns and the
+   labels are printed once above the list, staying in each row for assistive
+   technology. A figure every row shares is said once above the list instead. */
+#job-match-panel .job-match-figures {
+    grid-area: figures;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+    min-width: 0;
+}
+
+#job-match-panel .job-match-figure {
+    display: flex;
+    align-items: baseline;
+    gap: .375rem;
+    min-width: 0;
+}
+
+#job-match-panel .job-match-figure-label {
+    font-size: .75rem;
+    line-height: 1rem;
+    text-transform: uppercase;
+    letter-spacing: .02em;
+    color: rgba(248, 249, 250, 0.75);
+    overflow-wrap: anywhere;
+}
+
+#job-match-panel .job-match-figure-value {
+    font-size: 0.875rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: #f8f9fa;
+}
+
+/* Each match is one compact row on its own card (issue #619): name and
+   details, what backs the match, the figures, then the correction button.
+   The row restacks on the panel's width, not the viewport's. */
 .job-match-card {
-    padding-block: 0.75rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 2.75rem;
+    grid-template-areas: "main action" "figures figures" "extras extras";
+    align-items: center;
+    gap: .25rem .75rem;
+    margin-bottom: .375rem;
+    padding: .375rem .625rem;
+    background: #132131;
+    border: 1px solid #24364b;
+    border-radius: 0.75rem;
+}
+
+.job-match-main { grid-area: main; min-width: 0; }
+/* Name, second link and place share one wrapping box: on a wider panel the
+   place takes its own line under the two links. */
+.job-match-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    column-gap: 1rem;
+    /* The title's target reaches 10px below its text; the next link starts there. */
+    row-gap: .625rem;
+}
+.job-match-names { display: contents; }
+.job-match-names > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.job-match-place { flex-basis: 100%; margin-top: -.625rem; line-height: 1.25rem; }
+@container job-match (max-width: 34rem) {
+    .job-match-main { column-gap: .5rem; }
+    .job-match-title { flex-basis: 100%; }
+    .job-match-place { flex: 0 1 auto; margin-top: 0; line-height: 1.5rem; }
+}
+.job-match-extras {
+    grid-area: extras;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .375rem;
+    min-width: 0;
+}
+.job-match-reasons, .job-match-chips { display: flex; flex-wrap: wrap; gap: .25rem .375rem; min-width: 0; }
+.job-match-reasons .badge { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+
+#job-match-panel .job-match-correction {
+    grid-area: action;
+    justify-content: center;
+    gap: 0;
+    text-decoration: none;
+}
+/* The rankings' chip size. */
+#job-match-panel .job-match-chip { font-size: .75rem; padding: .0625rem .5rem; }
+/* Three or more chips sit a little closer, so four dated ones still share one
+   line at 1440 in a wide fallback font (DejaVu Sans, common on Linux). */
+#job-match-panel .job-match-card:has(.job-match-chip:nth-child(3)) .job-match-chips { column-gap: .25rem; }
+#job-match-panel .job-match-card:has(.job-match-chip:nth-child(3)) .job-match-chip { padding-inline: .3125rem; column-gap: .1875rem; }
+
+.job-match-figure-short { white-space: nowrap; }
+.job-match-columns { display: none; }
+
+/* Stacked figures read as sentences on a narrow panel, several to a line. */
+@container job-match (max-width: 42rem) {
+    #job-match-panel .job-match-figures { gap: 0 .75rem; }
+    #job-match-panel .job-match-figure-label { text-transform: none; letter-spacing: 0; }
+}
+
+/* The name and figures share a line; priorities take their own, full width. */
+@container job-match (min-width: 42rem) {
+    .job-match-card, .job-match-columns {
+        grid-template-columns: minmax(0, 1fr) auto 2.75rem;
+        grid-template-areas: "main figures action" "extras extras extras";
+    }
+    .job-match-card:not(:has(.job-match-extras)) { grid-template-areas: "main figures action"; }
+
+    .job-match-columns {
+        display: grid;
+        column-gap: .75rem;
+        padding: 0 calc(.625rem + 1px);
+        margin-bottom: .125rem;
+        color: rgba(248, 249, 250, 0.75);
+        font-size: .6875rem;
+        letter-spacing: .06em;
+        line-height: 1.4;
+        text-transform: uppercase;
+    }
+    .job-match-columns-main { grid-area: main; }
+    .job-match-columns-extras { display: none; }
+
+    #job-match-panel .job-match-figures { flex-wrap: nowrap; gap: .5rem; }
+    #job-match-panel .job-match-figure { width: 5rem; align-self: center; }
+    #job-match-panel .job-match-card .job-match-figure-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
+
+/* One or two priorities fit beside the name, in a column that starts at the
+   same place in both lists; three or more keep their own line. */
+@container job-match (min-width: 52rem) {
+    .job-match-card:not(:has(.job-match-chip:nth-child(3))),
+    .job-match-list:not(:has(.job-match-chip:nth-child(3))) .job-match-columns {
+        grid-template-columns: 42% minmax(0, 1fr) auto 2.75rem;
+        grid-template-areas: "main extras figures action";
+    }
+    .job-match-list:not(:has(.job-match-chip:nth-child(3))):has(.job-match-chip) .job-match-columns-extras {
+        display: block;
+        grid-area: extras;
+    }
+}
+
+/* A job row's details line leads with the company; its two 44px targets (below)
+   need no gap held for them beyond the line itself. */
+[data-testid='ranked-job-matches'] .job-match-main { row-gap: 0; }
+[data-testid='ranked-job-matches'] .job-match-main .job-match-place { flex-basis: 100%; margin-top: 0; line-height: 1.25rem; }
+/* Inline, not a box of its own, so the mark never wraps away from the title. */
+.job-match-title .job-match-title-out { display: inline; padding-inline-start: .375rem; font-size: .75em; }
+@media (pointer: coarse) {
+    [data-testid='ranked-job-matches'] .job-match-main { row-gap: .625rem; }
+    [data-testid='ranked-job-matches'] .job-match-main .job-match-place { line-height: 1.5rem; }
+}
+
+/* Where nothing sits under a job's company, on touch the row keeps room for the
+   company's area, so the next row's title does not take part of it. */
+@media (pointer: coarse) {
+    @container job-match (min-width: 42rem) {
+        [data-testid='ranked-job-matches'] .job-match-card:not(:has(.job-match-extras)) .job-match-main { padding-bottom: .625rem; }
+    }
+    @container job-match (min-width: 52rem) {
+        [data-testid='ranked-job-matches'] .job-match-card:not(:has(.job-match-chip:nth-child(3))) .job-match-main { padding-bottom: .625rem; }
+    }
+}
+
+/* The narrowest panels give the name and figures the whole width. */
+@container job-match (max-width: 19rem) {
+    .job-match-card { grid-template-areas: "main main" "figures figures" "extras action"; }
+}
+
+/* The timestamp and "What these labels mean" share one line. */
+#job-match-panel .job-match-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 1rem;
+    position: relative;
+    margin-bottom: .5rem;
+}
+/* Two lines of timestamps sit lower than the one line beside the legend's link. */
+#job-match-panel .job-match-meta-row:has(.job-match-meta-lines > :nth-child(2)) { margin-bottom: .75rem; }
+#job-match-panel .job-match-meta-lines { min-width: 0; }
+#job-match-panel .job-match-meta-lines > :last-child { margin-bottom: 0 !important; }
+/* A 44px target that takes 28px of the line. */
+#job-match-panel .job-match-meta-row .job-match-legend > summary { min-height: 44px; margin-block: -.5rem; color: #93c5fd; }
+.job-match-shared strong { color: #f8f9fa; font-weight: 600; }
+/* A list's shared figures sit beside its heading while they fit. */
+.job-match-list-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .75rem; margin-bottom: .375rem; }
+.job-match-list-head > * { margin: 0 !important; }
+@media (min-width: 576px) {
+    #job-match-panel .card-body { padding-top: .625rem; }
+}
+
+/* A notice with its own refresh button stands in for the header's. A focused
+   header button stays, so a press never drops focus to the page (#611). */
+#job-match-panel section:has(.job-match-stale-refresh, .job-match-error-retry):not(:has([data-recheck='failed'], [data-recheck='limited'])) > .card-header [data-testid='job-match-refresh']:not(:focus) {
+    visibility: hidden;
+}
+
+/* The panel fills the page; its empty-state buttons keep a readable width, and
+   the single no-match button is as wide as its words. */
+@media (min-width: 576px) {
+    #job-match-panel .job-match-actions { grid-template-columns: repeat(2, minmax(0, 17rem)); }
+    #job-match-panel [data-testid='empty-state-no_matches'] + .job-match-actions { display: flex; flex-wrap: wrap; }
+    #job-match-panel [data-testid='empty-state-no_matches'] + .job-match-actions .btn { width: auto; white-space: nowrap; }
+}
+
+/* Nothing matching: one button, and the chat as a link beside it. */
+#job-match-panel .job-match-action-link { --bs-btn-color: #93c5fd; --bs-btn-hover-color: #bfdbfe; --bs-btn-active-color: #bfdbfe; }
+
+/* Job Search's header on one line: title, priorities, buttons. */
+#priorities-main .priorities-section { margin-bottom: .75rem; }
+#priorities-main .priority-chip-button { min-height: 44px; }
+#priorities-main .priority-chip { border-radius: 1.375rem; }
+/* A long value wraps inside its chip, as in the sidebar. */
+#priorities-main .priority-chip-button { max-width: 100%; text-align: start; }
+#priorities-main .priority-chip-value { white-space: normal; flex-shrink: 1; overflow-wrap: anywhere; }
+#priorities-main .priorities-reset-in-editor { display: none; min-height: 44px; }
+@media (min-width: 768px) {
+    #priorities-main .priorities-section:has(> .priority-chips) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: .5rem .75rem;
+    }
+    #priorities-main .priorities-section:has(> .priority-chips) > :is(.priorities-title, .priority-chips, .priority-chips-meta, .priorities-actions) { margin: 0; }
+    #priorities-main .priorities-section:has(> .priority-chips) > :is(.priorities-load-error, .priorities-session-expired) { flex-basis: 100%; }
+    #priorities-main .priority-chips-meta:empty { display: none; }
+    /* Title, chips and buttons wrap as one flow, not as three blocks. */
+    #priorities-main .priorities-section:has(> .priority-chips) > .priority-chips { display: contents; }
+}
+/* A value that speaks for itself is shown alone; its field's name stays for
+   assistive technology and in the tooltip. */
+#priorities-main .priority-chip--plain .priority-chip-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+/* The pencil, shown on hover, sits in the chip's own padding: no blank kept for it. */
+@media (hover: hover) {
+    #priorities-main .priority-chip-button { position: relative; }
+    #priorities-main .priority-chip-icon { position: absolute; right: .0625rem; font-size: .625rem; }
+}
+
+/* Phones: no subtitle (Help says messages are private), title and Edit on one
+   row, Reset inside the editor, and no box around the boxes. */
+@media (max-width: 575.98px) {
+    .page-container .page-title-row:has(~ [data-testid='job-search-subtitle']) { margin-bottom: .75rem; }
+    [data-testid='job-search-subtitle'] { display: none; }
+    #priorities-main .priorities-section:has(> .priority-chips) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: .25rem .75rem;
+    }
+    #priorities-main .priorities-section:has(> .priority-chips) > * { grid-column: 1 / -1; margin: 0; }
+    #priorities-main .priorities-section:has(> .priority-chips) > .priorities-title { grid-column: 1; grid-row: 1; }
+    #priorities-main .priorities-section:has(> .priority-chips) > .priorities-actions { grid-column: 2; grid-row: 1; }
+    #priorities-main .priorities-section > .priority-chips-meta:empty { display: none; }
+    #priorities-main .priorities-section > [role='status'] { position: absolute; }
+    #priorities-main .priorities-reset { display: none; }
+    /* One line that scrolls sideways. Positioned, so the hidden labels inside
+       cannot widen the page; padded, so a focus ring is not clipped. */
+    #priorities-main .priorities-section:has(> .priority-chips) > .priority-chips {
+        position: relative;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        min-width: 0;
+        padding: .3125rem;
+        margin: -.3125rem;
+    }
+    #priorities-main .priority-chip { flex: 0 0 auto; }
+    #priorities-main .priority-chip-value { white-space: nowrap; }
+    /* "+4 more" opened, or no matches: the chips wrap onto lines, so the press
+       shows them, and what is behind an empty result can be read. */
+    #priorities-main .priorities-section:has(.priority-chips-more[aria-expanded='true']) > .priority-chips,
+    body:has([data-testid='empty-state-no_matches']) #priorities-main .priorities-section > .priority-chips { flex-wrap: wrap; overflow: visible; }
+    #priorities-main .priorities-section:has(.priority-chips-more[aria-expanded='true']) .priority-chip,
+    body:has([data-testid='empty-state-no_matches']) #priorities-main .priority-chip { max-width: 100%; }
+    #priorities-main .priorities-section:has(.priority-chips-more[aria-expanded='true']) .priority-chip-value,
+    body:has([data-testid='empty-state-no_matches']) #priorities-main .priority-chip-value { white-space: normal; }
+    #priorities-main .priorities-reset-in-editor { display: inline-flex; align-items: center; }
+    #job-match-panel > .card { border: 0; background: transparent !important; }
+    #job-match-panel > .card > :is(.card-header, .card-body) { padding-inline: 0; background: transparent; }
+}
+
+/* The assistant beside a signed-out Job Search (docked or drawer) leaves
+   sign-in to the page's own button. */
+body:has([data-testid='job-search-sign-in-cta']) .assistant-panel:is(.assistant-panel--docked, .assistant-panel--drawer) #job-search-chat [data-testid='signed-out-introduction'] > :is(p:first-child, a) {
+    display: none;
+}
+
+.job-match-card:last-child {
+    margin-bottom: 0;
 }
 
 /* Loading state: an emphasized spinner with a visible label plus skeleton
@@ -1656,18 +1996,11 @@ body.app-nav-drawer-open {
 }
 
 .job-match-skeleton-row {
-    height: 0.875rem;
-    border-radius: 0.375rem;
-    background-color: rgba(248, 249, 250, 0.14);
+    height: 4rem;
+    border: 1px solid #24364b;
+    border-radius: 0.75rem;
+    background-color: #132131;
     animation: job-match-skeleton-pulse 1.4s ease-in-out infinite;
-}
-
-.job-match-skeleton-row:nth-child(2) {
-    width: 82%;
-}
-
-.job-match-skeleton-row:nth-child(3) {
-    width: 64%;
 }
 
 @keyframes job-match-skeleton-pulse {
@@ -1704,78 +2037,6 @@ body.app-nav-drawer-open {
 #job-match-panel [data-testid="ranked-org-order-note"] {
     text-wrap: balance;
     text-wrap: pretty;
-}
-
-/* Score grid (r3 item 4, r4; issue #473): three labelled columns with legible
-   xs uppercase labels and sm semibold values carrying explicit scales (/5,
-   /100, %). The labels share one grid row and the values the next (subgrid),
-   so a label of any height can neither overprint its value nor move one value
-   off the others' baseline; tabular-nums keeps the figures steady. */
-#job-match-panel .job-match-figures {
-    display: grid;
-    grid-template-columns: 1.15fr 1fr 1fr;
-    grid-template-rows: auto auto;
-    column-gap: 0.5rem;
-    row-gap: 0;
-    max-width: 24rem;
-}
-
-#job-match-panel .job-match-figure {
-    display: grid;
-    grid-row: span 2;
-    grid-template-rows: subgrid;
-    min-width: 0;
-}
-
-#job-match-panel .job-match-figure-label {
-    display: block;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: rgba(248, 249, 250, 0.75);
-    /* Never leave the column, whatever font is in use. */
-    overflow-wrap: anywhere;
-    /* A one-line label sits on its value, like its two-line neighbours. */
-    align-self: end;
-}
-
-#job-match-panel .job-match-figure-value {
-    display: block;
-    font-size: 0.875rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    color: #f8f9fa;
-}
-
-@media (min-width: 576px) {
-    #job-match-panel .job-match-figures {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        column-gap: 0.75rem;
-    }
-}
-
-/* Panels up to 24rem (phones and the ~308px column at 768px) cannot hold
-   "REQUIREMENT" in a third of their width with room to spare (at 327px it
-   fits or spills by a pixel depending on the font), so the figures are
-   listed as label / value rows. */
-@container job-match (max-width: 24rem) {
-    #job-match-panel .job-match-figures {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: none;
-        row-gap: 0.125rem;
-        max-width: none;
-    }
-
-    #job-match-panel .job-match-figure-label { align-self: auto; }
-
-    #job-match-panel .job-match-figure {
-        grid-row: auto;
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-rows: auto;
-        column-gap: 0.75rem;
-        align-items: baseline;
-    }
 }
 
 /* Empty-state action grid (r3 item 5): a responsive 1-col/2-col grid so four
@@ -1857,9 +2118,9 @@ body.app-nav-drawer-open {
     }
 }
 
-/* Loading spinner emphasis (r3 item 6): sky/cyan instead of muted gray. */
+/* Loading spinner emphasis (r3 item 6): the link blue instead of muted gray. */
 #job-match-panel .job-match-loading-spinner {
-    color: #7dd3fc;
+    color: #93c5fd;
 }
 
 /* Error state (issue #609 visual review): the alert holds only the message;
@@ -1925,7 +2186,7 @@ body.app-nav-drawer-open {
 #job-match-panel .job-match-refresh-loading .crank-icon {
     width: 1rem;
     height: 1rem;
-    color: #7dd3fc;
+    color: #93c5fd;
 }
 
 @media (max-width: 390px) {
@@ -1946,6 +2207,13 @@ body.app-nav-drawer-open {
 }
 
 /* issue #485 result refresh */
+/* A link drawn as a button ("Sign in to save your search") centres its words
+   in the 44px target, docked, drawer and sheet alike. */
+#job-search-chat a.btn {
+    display: inline-flex;
+    align-items: center;
+}
+
 /* An anchor drawn as a button centres its label like a <button> does (the
    signed-out and ended-session sign-in button), and keeps the 44px floor. */
 #job-match-panel a.btn {
@@ -2060,7 +2328,7 @@ body.app-nav-drawer-open {
 }
 
 .chat-bubble-assistant a {
-    color: #7dd3fc; /* sky-300; ~6.2:1 on slate-700 */
+    color: #93c5fd; /* the one link blue; ~5.7:1 on slate-700 */
 }
 
 .chat-bubble-assistant a:hover,
@@ -4328,10 +4596,91 @@ body.assistant-open .app-content .table-responsive {
     box-shadow: none;
 }
 
+/* The chat's "Conversation" heading takes focus so a screen reader keeps its
+   place; it is not a control, so it draws no box (issue #619). */
+.assistant-panel #job-search-chat-title:focus,
+.assistant-panel #job-search-chat-title:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
 /* Mobile sheet: Back to results (or Close) is the exit; minimize is hidden. */
 @media (max-width: 767.98px) {
     .assistant-panel--sheet [data-testid='assistant-minimize'] {
         display: none;
+    }
+
+    /* The header holds a 44px Menu button (issue #619) without growing past
+       the 56px it already had. */
+    .assistant-panel.assistant-panel--sheet .assistant-panel-header {
+        min-height: 56px;
+        padding-block: 3px;
+    }
+
+    /* A company adds a second header line: give it room above and below. */
+    .assistant-panel.assistant-panel--sheet .assistant-panel-header:has(.assistant-context-strip) {
+        padding-block: 8px;
+    }
+
+    /* Back and Menu share the sheet's first row; the title follows. */
+    .assistant-panel-exit-row {
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+        flex-shrink: 0;
+        padding: .5rem .75rem 0;
+    }
+
+    .assistant-panel--sheet .assistant-panel-exit-row .assistant-back-to-results {
+        flex: 1 1 auto;
+        min-width: 0;
+        margin: 0;
+    }
+
+    .assistant-panel--sheet .assistant-panel-exit-row .assistant-panel-menu {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: .5rem;
+        width: auto;
+        min-width: 44px;
+        height: 44px;
+        padding: 0 .75rem;
+        border-radius: 10px;
+        background: var(--bs-secondary-bg);
+        font-size: 1rem;
+    }
+
+    .assistant-panel.assistant-panel--sheet:has(.assistant-panel-exit-row) .assistant-panel-header {
+        min-height: 40px;
+    }
+
+    .assistant-panel--sheet .assistant-panel-controls .assistant-panel-control--matches {
+        display: flex;
+        align-items: center;
+        gap: .375rem;
+        width: auto;
+        padding: 0 .625rem;
+        font-size: .875rem;
+    }
+
+    .assistant-panel--sheet .assistant-panel-controls {
+        gap: .5rem;
+    }
+
+    .assistant-panel--sheet .assistant-panel-controls .assistant-panel-menu {
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+        width: auto;
+        padding: 0 .75rem;
+        background: var(--bs-secondary-bg);
+        font-size: 1rem;
+    }
+
+    .assistant-menu-label {
+        font-size: .9375rem;
     }
 
     /* Last ranking card stays above the dock: dock height (44px control +
@@ -4427,13 +4776,13 @@ body.assistant-open .app-content .table-responsive {
 }
 
 [data-testid="job-match-panel"] .correction-action.btn-link {
-    --bs-btn-color: #0dcaf0;
-    --bs-btn-hover-color: #6edff6;
-    --bs-btn-active-color: #6edff6;
+    --bs-btn-color: #93c5fd;
+    --bs-btn-hover-color: #bfdbfe;
+    --bs-btn-active-color: #bfdbfe;
 }
 
 .chat-bubble-assistant .correction-action.btn-link {
-    --bs-btn-color: #7dd3fc;
+    --bs-btn-color: #93c5fd;
     --bs-btn-hover-color: #bfdbfe;
     --bs-btn-active-color: #bfdbfe;
 }
@@ -5114,7 +5463,7 @@ span.priority-chip-button { cursor: default; }
     outline-offset: 2px;
 }
 .chat-bubble-assistant .btn-link {
-    color: #7dd3fc;
+    color: #93c5fd;
 }
 .chat-bubble-assistant .btn-link:hover,
 .chat-bubble-assistant .btn-link:focus-visible {
@@ -5611,15 +5960,6 @@ span.priority-chip-button { cursor: default; }
    the separator would read as a second dot. */
 .job-match-chip .evidence-badge-profile .evidence-badge-marker { display: none; }
 
-/* Narrow panels: the qualifier takes its own line and the separator goes, so
-   a wrapped chip never starts a line with a stray dot. Qualified chips are
-   full-width rows there, so a stack of them shares one width. */
-@container job-match (max-width: 26rem) {
-    .job-match-chip-qualifier { flex-basis: 100%; }
-    .job-match-chip-sep { display: none; }
-    .job-match-chip:has(> .job-match-chip-qualifier) { display: flex; }
-}
-
 .job-match-chip--changed .job-match-chip-qualifier { font-weight: 600; }
 
 /* A re-check is running: the button stays focusable but reads as unavailable. */
@@ -5650,6 +5990,24 @@ span.priority-chip-button { cursor: default; }
 /* "What these labels mean" under the matches header: the same definitions as
    "How ranking works" on the rankings page. */
 #job-match-panel .job-match-legend { margin-bottom: 1rem; }
+#job-match-panel .job-match-meta-row .job-match-legend { margin-bottom: 0; }
+/* Open, the definitions lie over the list and the link stays where it was
+   pressed, so a second press closes them. */
+#job-match-panel .job-match-legend[open] { flex: 0 1 auto; border: 0; background: transparent; }
+#job-match-panel .job-match-legend[open] > .how-ranking-works-summary { padding: .25rem 0; }
+#job-match-panel .job-match-legend[open] > .how-ranking-works-content {
+    position: absolute;
+    inset-inline: 0;
+    top: 100%;
+    z-index: var(--z-popover);
+    max-height: min(28rem, 60vh);
+    overflow: auto;
+    padding: .75rem;
+    border: 1px solid #24364b;
+    border-radius: .75rem;
+    background: #0c1620;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .55);
+}
 #job-match-panel .job-match-legend .ranking-definitions dt:first-child { margin-top: 0; }
 /* Sky like every other focus ring in this panel, not the rankings amber. */
 #job-match-panel .how-ranking-works-summary:focus-visible { outline-color: #93c5fd; }
@@ -6706,6 +7064,32 @@ span.priority-chip-button { cursor: default; }
 
     .app-nav-toggle i {
         font-size: 1.125rem;
+    }
+}
+
+/* Below 360px the top bar's Menu is its icon alone (its accessible name stays),
+   so the Assistant pill keeps a margin at 320px (issue #619). The sheet's Menu
+   does the same, so a company's context line and its Clear button keep their
+   row. */
+@media (max-width: 359.98px) {
+    .assistant-panel--sheet .assistant-panel-controls .assistant-panel-menu {
+        justify-content: center;
+        width: 44px;
+        padding: 0;
+    }
+
+    .assistant-menu-label {
+        display: none;
+    }
+
+    .app-nav-toggle {
+        justify-content: center;
+        width: 44px;
+        padding: 0;
+    }
+
+    .app-nav-toggle-label {
+        display: none;
     }
 }
 

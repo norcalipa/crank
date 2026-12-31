@@ -41,7 +41,7 @@ class AdminEventsReachVendorUnchangedTests(TestCase):
     def setUp(self):
         self.site = AdminSite()
         self.staff = User.objects.create_user("ops", password="pw", is_staff=True)
-        patcher = patch("newrelic.agent.record_custom_event")
+        patcher = patch("crank.telemetry.emit")
         self.vendor = patcher.start()
         self.addCleanup(patcher.stop)
 
