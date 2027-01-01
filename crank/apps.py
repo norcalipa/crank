@@ -27,3 +27,9 @@ class CrankConfig(AppConfig):
         from crank.auth import mark_authenticated_visit
 
         user_logged_in.connect(mark_authenticated_visit)
+
+        # Error records, when export is on. Attached here because Django's
+        # logging setup has already run and cannot replace the log handler.
+        from crank import telemetry
+
+        telemetry.install()

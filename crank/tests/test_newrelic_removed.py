@@ -34,6 +34,13 @@ STORAGES = {{
 """
 
 
+def _kill_group(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def _tracked(pattern):
     listed = subprocess.run(
         ["git", "ls-files", "-z", pattern], cwd=REPO_ROOT, check=True, capture_output=True
@@ -91,6 +98,8 @@ class CommandsWithoutNewRelicTests(SimpleTestCase):
             PYTHONPATH=os.pathsep.join(
                 filter(None, [str(self.scratch), os.environ.get("PYTHONPATH")])
             ),
+            # As the image and every job run it.
+            ENV="prod",
             DJANGO_SETTINGS_MODULE="blocked_settings",
             SECRET_KEY="test-only-not-a-secret",
             AGENT_RUN_ENABLED="true",
@@ -139,7 +148,7 @@ class CommandsWithoutNewRelicTests(SimpleTestCase):
                 start_new_session=True,
             )
         self.addCleanup(server.wait, 30)
-        self.addCleanup(os.killpg, server.pid, signal.SIGKILL)
+        self.addCleanup(_kill_group, server.pid)
         status = self._status(server, port)
         self.assertEqual(status, 404, log.read_text(encoding="utf-8")[-2000:])
 

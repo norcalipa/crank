@@ -58,6 +58,10 @@ jobs:
           set +a
           echo "env_vars=$(cat .env-prod | grep -v '^#' | xargs)" >> $GITHUB_OUTPUT
 
+      - name: Record the commit the image is built from
+        if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+        run: git rev-parse HEAD > RELEASE
+
       - name: Authenticate with GitHub Container Registry
         uses: docker/login-action@v2
         with:
