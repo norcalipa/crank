@@ -18,7 +18,7 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: crank
+        app.kubernetes.io/name: crank-migrate
         app.kubernetes.io/instance: crank
         app.kubernetes.io/component: migration
     spec:
