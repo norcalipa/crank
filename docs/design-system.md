@@ -70,7 +70,7 @@ they move above the name only when the name does not fit beside them.
 | --- | --- | --- |
 | Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, then `.company-view-controls` (Back to results, or Back to job matches, and the Assistant slot, one item that wraps as one). Up to 36rem of view width, and on phones, the controls are first by CSS `order`; the heading stays first in the DOM because it takes focus. On phones Back is only as wide as its text. A name longer than `ACTION_NAME_MAX` is a 1.25rem heading below 46rem of view width; a long joined name may break before an inner capital |
 | Back to results | `.company-view-back` | The same style as the Assistant entry. Every outline button in the view has the same `#64748b` edge |
-| Details row | `.company-view-details` | Funding round, office policy, website: a decorative icon, a hidden label, the value and, for the first two, an evidence badge as tall as a chip. An item without a value is not rendered. The website is always one line: a long address is cut with an ellipsis and its title holds the whole of it. Stacks up to 31rem of view width; from there to 43rem it is a two-column grid with the website on its own row, so a badge arriving does not change how many items share a line |
+| Details row | `.company-view-details` | Funding round, office policy, website: a decorative icon, a hidden label, the value and, for the first two, an evidence badge as tall as a chip. An item without a value is not rendered. With a mouse the website is one line: a long address is cut with an ellipsis, its title holds the whole of it, and keyboard focus shows it whole under the link, over what follows (`.company-view-url-full`, addresses over 32 characters). On touch screens and below a 768px window it is whole: an address over 32 characters is set at 12px on 14px lines, so two lines are as tall as one and nothing under them moves; a third line does move it. Stacks up to 31rem of view width; from there to 43rem it is a two-column grid with the website on its own row, so a badge arriving does not change how many items share a line |
 | Chips | `.company-view-chips` > `.crank-chips--wrap` | `EvidenceChips wrap`: all chips, wrapping, never "+N"; then "Checked <date>". No vesting chip (vesting has its own cell). While the record loads, the list row's own chips are shown |
 | Score card | `.popup-details-scores` | "Company score", "Rank N", `4.85 / 5`, the rankings bar, the preset, "Rated on N of M dimensions", per-dimension averages. Unranked: "Not ranked in this list", no figure and no bar |
 | Fact cells | `.company-view-cells` | A `dl`: 12px/600 label above the value. Accelerated vesting, gives ratings and, for a non-profit only, type |
@@ -102,16 +102,18 @@ secondary colour; nothing is right-aligned.
 | Piece | Class | Notes |
 | --- | --- | --- |
 | Record facts | `dl.evidence-record` | Fact coverage (a zero count is left out), record last edited, added to catalog, observed source (with "Last observed" and whether it was accepted as evidence). From 46rem of view width one row of cells; below, as many 9.5rem columns as fit, the observed source on its own line. The crawler's extraction version and status words are not shown |
-| Verified or stale fact | `.evidence-fact-row` | Label and value with badge, and a scope only when it limits the fact; the source link; "Verified <date>"; "Check history"; "Suggest a correction" when signed in. From 46rem of view width one row, the rows of `.evidence-table` sharing its columns (without subgrid each row sizes its own). From 25rem to 46rem the correction link ends the value's line. Below, stacked |
+| Verified or stale fact | `.evidence-fact-row` | Label and value with badge, and a scope only when it limits the fact; the source link; "Verified <date>"; "Check history"; "Suggest a correction" when signed in. From 46rem of view width signed out, and from 53rem signed in, one row, the rows of `.evidence-table` sharing its columns (without subgrid each row sizes its own). From 25rem up to there the correction link ends the value's line and what backs the value is the line below; Tab reaches that link after "Check history". Below 25rem, stacked |
 | Check history | `button.evidence-history-toggle` and `dl.evidence-history` | A disclosure (`aria-expanded`, `aria-controls`). Its panel holds observed, covers (company-wide facts), re-check window, last checked, last successful fetch, last changed and last verified, and opens under the whole row, so nothing beside the button moves |
-| Facts without evidence | `.evidence-unknown-row` | One row, "Not yet verified", naming each fact. When signed in, one "Suggest a value" button stands beside it (under it below 25rem), outside the row, so the row is as tall signed out. No badge: the label says it |
+| Facts without evidence | `.evidence-unknown-row` | One row, "Not yet verified", naming each fact. When signed in, one "Suggest a value" button stands beside it (under it below 25rem), outside the row. The names are 14px and none is split. Beside the row the button narrows it, so in views under 56rem signed in the names can take one line more than signed out. No badge: the label says it |
 | Pending review | `.evidence-pending-item` | The observed words first, then date, source and "Not yet reviewed". Text only, so no 44px lines |
 | Your pending suggestions | `.evidence-row` | The same label-above-value rows |
 | Loading | `.evidence-skeleton` | From 46rem of view width each row is one line, like a loaded row |
 
 A web address breaks after a dot before it breaks inside a word
 (`BreakableHost`), an observed source of up to 24 characters is not broken at
-all, and a date in brackets stays whole. The row's source link,
+all, and one with a part over 40 characters may break inside it rather than run
+past the view. No date is broken. The source link's accessible name is the whole
+address. The row's source link,
 "Check history" and the correction link all take the 3px amber focus ring.
 
 Density budgets (`e2e/company-view-evidence.spec.ts`, in this host's font and a
@@ -122,7 +124,7 @@ address):
 | Surface, at 1440 and 1280 unless stated | Budget |
 | --- | --- |
 | A verified fact | one row, at most **84px** (60px for a one-word value and one badge), also with a conflict on "Series G or Later" at 1280 |
-| All the unknown facts together | one row, at most **84px**, as tall signed in as out |
+| All the unknown facts together | one row, at most **84px**, as tall signed in as out (assistant closed; docked beside the view, the signed-in row can reach about 108px) |
 | A pending row with a sentence, at 1440 | at most **72px** |
 | The section, seven verified facts | at most **770px** (about 1560px before) |
 | The section, two verified facts and five unknown | at most **620px** |

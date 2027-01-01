@@ -5863,6 +5863,9 @@ span.priority-chip-button { cursor: default; }
 /* A web address gets the whole line rather than breaking inside a half-width cell. */
 .evidence-record > .evidence-record-wide { grid-column: 1 / -1; }
 
+/* A part of an address too long for any cell may break anywhere, and so no longer widens its column. */
+.evidence-record .evidence-long-part { overflow-wrap: anywhere; }
+
 .evidence-record-note {
     display: block;
     font-size: .8125rem;
@@ -5900,6 +5903,8 @@ span.priority-chip-button { cursor: default; }
     overflow-wrap: anywhere;
 }
 
+.evidence-verified { white-space: nowrap; }
+
 .evidence-source { min-height: 44px; }
 
 .evidence-source a {
@@ -5913,10 +5918,17 @@ span.priority-chip-button { cursor: default; }
 
 .evidence-source a > span:first-child { min-width: 0; }
 
-.evidence-source a > i { flex: none; font-size: .6875rem; }
+/* The arrow is part of the text (inline, so no line breaks before it): it follows the last word, also when a long
+   address takes two lines. */
+.evidence-source a > span > i { --fa-display: inline; margin-inline-start: .375rem; font-size: .6875rem; }
 
 .evidence-row .correction-action,
 .evidence-unknown-group > .correction-action { font-size: .8125rem; }
+
+/* The names of the facts nobody has confirmed are a step smaller than a value, so all seven fit one line beside
+   the control at 1280px, and a name is never split. */
+.evidence-unknown-row .evidence-fact dd { font-size: .875rem; }
+.evidence-unknown-row [data-testid^="field-unverified-"] { white-space: nowrap; }
 
 /* With no accepted fact the unknown row follows the record's cells at the same distance as a row follows
    its heading. */
@@ -6324,6 +6336,55 @@ span.priority-chip-button { cursor: default; }
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Keyboard focus shows the whole of a long address over what follows, so nothing moves. */
+.company-view-detail--url { position: relative; }
+
+.company-view-url-full { display: none; }
+
+.company-view-detail--url a:focus-visible + .company-view-url-full {
+    display: block;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    width: max-content;
+    max-width: 100%;
+    margin-top: .375rem;
+    padding: .25rem .5rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: .375rem;
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    font-size: .8125rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+/* Touch has no hover or focus to ask with: the address is whole. A long one is set smaller, so two lines of it
+   take the height of one and the score card under it stays where it was. */
+@media (pointer: coarse), (max-width: 767.98px) {
+    /* Centred, not on the icon's baseline, which would make two small lines a pixel or two taller than one. */
+    .company-view-detail--url,
+    .company-view-detail--url .company-view-detail-value { align-items: center; }
+
+    .company-view-detail--url a {
+        overflow: visible;
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+
+    .company-view-detail--url a.company-view-url--long {
+        display: flex;
+        align-items: center;
+        min-height: 1.75rem;
+        font-size: .75rem;
+        line-height: .875rem;
+        /* Each line is filled: breaking only at "-" and "/" would waste enough of them to need a third. */
+        word-break: break-all;
+    }
+
+    .company-view-detail--url a:focus-visible + .company-view-url-full { display: none; }
 }
 
 /* A fact with long words takes the whole row of cells. */
@@ -6909,6 +6970,8 @@ span.priority-chip-button { cursor: default; }
         column-gap: 1rem;
     }
 
+    .company-view .evidence-table:not(:has(.correction-action)) { grid-template-columns: minmax(13rem, 1fr) fit-content(17rem) auto auto; }
+
     .company-view .evidence-table > * { grid-column: 1 / -1; }
 
     .company-view .evidence-fact-row {
@@ -6945,6 +7008,16 @@ span.priority-chip-button { cursor: default; }
     .company-view .evidence-skeleton-row > .evidence-fact { flex: 0 1 13rem; }
 }
 
+/* The correction link takes 10rem of that row. Until an ordinary address fits beside it, a signed-in row keeps
+   the two lines it has in narrower views. */
+@container company-view (min-width: 46rem) and (max-width: 52.99rem) {
+    .company-view .evidence-table:has(.correction-action) .evidence-fact-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .company-view .evidence-table:has(.correction-action) .evidence-row-meta { display: flex; flex-wrap: wrap; column-gap: .75rem; grid-column: 1 / -1; }
+    .company-view .evidence-table:has(.correction-action) .evidence-row-meta > * { margin-top: 0; }
+    .company-view .evidence-table:has(.correction-action) .correction-action { grid-column: 2; }
+    .company-view .evidence-table:has(.correction-action) .evidence-history:not([hidden]) { grid-row: 3; }
+}
+
 /* Between a phone and that: the correction link sits at the end of the value's line, what backs the value
    on the line below. */
 @container company-view (min-width: 25.01rem) and (max-width: 45.99rem) {
@@ -6963,7 +7036,7 @@ span.priority-chip-button { cursor: default; }
 @container company-view (min-width: 25.01rem) {
     .company-view .evidence-unknown-group { display: flex; align-items: flex-start; column-gap: .75rem; }
     .company-view .evidence-unknown-group > .evidence-row { flex: 1 1 auto; min-width: 0; }
-    .company-view .evidence-unknown-group > .correction-action { flex: none; margin-top: .5rem; white-space: nowrap; }
+    .company-view .evidence-unknown-group > .correction-action { flex: none; margin-top: .8125rem; white-space: nowrap; }
     /* The divider above runs over the control too. */
     .company-view .evidence-group + .evidence-unknown-group { border-top: 1px solid var(--bs-border-color-translucent); }
     /* The row keeps its place and height; the line it would draw is the group's. */

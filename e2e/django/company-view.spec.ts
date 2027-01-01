@@ -1176,6 +1176,7 @@ test.describe('company view (issue #486b)', () => {
     const measureText = (page: Page) => page.evaluate(() => {
         const root = document.querySelector('[data-testid="company-view"]')!;
         root.querySelectorAll('details').forEach((node) => { node.open = true; });
+        root.querySelectorAll<HTMLButtonElement>('.evidence-history-toggle[aria-expanded="false"]').forEach((node) => node.click());
         const box = root.getBoundingClientRect();
         const rootStyle = getComputedStyle(root);
         const viewWidth = root.clientWidth - parseFloat(rootStyle.paddingLeft) - parseFloat(rootStyle.paddingRight);

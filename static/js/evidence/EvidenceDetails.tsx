@@ -42,7 +42,7 @@ export interface EvidenceData {
 
 interface EvidenceDetailsProps {
     evidence: EvidenceData;
-    renderFieldAction?: (fieldKey: string, verb?: string, joiner?: string) => React.ReactNode;
+    renderFieldAction?: (fieldKey: string) => React.ReactNode;
     // The one control for every fact without evidence; it sits beside the row that names them.
     emptyAction?: React.ReactNode;
     // Facts about the record itself, as more cells of the list that leads with fact coverage.
@@ -69,14 +69,14 @@ export const BreakableHost: React.FC<{host: string}> = ({host}) => (
 );
 
 const SourceText: React.FC<{field: EvidenceField}> = ({field}) => {
-    const domain = <BreakableHost host={field.source_domain || 'unknown source'}/>;
+    const host = field.source_domain || 'unknown source';
+    const domain = <BreakableHost host={host}/>;
     if (field.source_url) {
+        // Named whole: the break points would otherwise read as spaces inside the address.
         return (
             <a href={field.source_url} target="_blank" rel="noopener noreferrer nofollow"
-               data-testid={`field-source-link-${field.field_key}`}>
-                <span>{domain}</span>
-                <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
-                <span className="visually-hidden"> (opens in a new tab)</span>
+               aria-label={`${host} (opens in a new tab)`} data-testid={`field-source-link-${field.field_key}`}>
+                <span>{domain}<i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></span>
             </a>
         );
     }

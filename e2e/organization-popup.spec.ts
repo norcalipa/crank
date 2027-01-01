@@ -504,7 +504,8 @@ test.describe('label/value rows follow the view\'s width (#486b, fixture tier)',
                 const main = document.querySelector('main#main-content') as HTMLElement;
                 main.style.cssText += `;width:${width}px;max-width:${width}px;flex:0 0 ${width}px`;
             }, containerWidth);
-            await view(page).locator('details').evaluateAll((nodes) => nodes.forEach((node) => { (node as HTMLDetailsElement).open = true; }));
+            for (const toggle of await view(page).locator('.evidence-history-toggle').all()) await toggle.click();
+            await expect(view(page).locator('.evidence-history[hidden]')).toHaveCount(0);
             const result = await page.evaluate(() => {
                 const root = document.querySelector('[data-testid="company-view"]') as HTMLElement;
                 const box = root.getBoundingClientRect();
@@ -551,7 +552,8 @@ test.describe('evidence text beside its correction link follows the view\'s widt
             const main = document.querySelector('main#main-content') as HTMLElement;
             main.style.cssText += ';width:496px;max-width:496px;flex:0 0 496px';
         });
-        await view(page).locator('details').evaluateAll((nodes) => nodes.forEach((node) => { (node as HTMLDetailsElement).open = true; }));
+        for (const toggle of await view(page).locator('.evidence-history-toggle').all()) await toggle.click();
+        await expect(view(page).locator('.evidence-history[hidden]')).toHaveCount(0);
         const result = await page.evaluate(() => {
             const root = document.querySelector('[data-testid="company-view"]') as HTMLElement;
             const block = root.querySelector('[data-testid="provenance-section"]') as HTMLElement;

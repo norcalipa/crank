@@ -387,3 +387,121 @@ test('a long web address takes its own line and no width from the facts beside e
     for (const item of items) expect(item.height).toBeLessThanOrEqual(30);
     expect((await measure(page)).overflow).toBeLessThanOrEqual(1);
 });
+
+/** Gives the view itself this width, whatever the window: the fixture page has no assistant to dock. */
+const viewAt = (page: Page, width: number) => page.evaluate((target) => {
+    const main = document.querySelector('main#main-content') as HTMLElement;
+    const view = document.querySelector('[data-testid="company-view"]') as HTMLElement;
+    const edge = main.getBoundingClientRect().width - view.getBoundingClientRect().width;
+    main.style.cssText += `;width:${target + edge}px;max-width:${target + edge}px;flex:0 0 ${target + edge}px`;
+    return view.getBoundingClientRect().width;
+}, width);
+
+for (const wide of [false, true]) {
+    test(`signed in, no "Verified" date and no ordinary address breaks from a 740px view to an 860px one${wide ? ' in the wider font' : ''}`, async ({page}) => {
+        await page.setViewportSize({width: 1280, height: 900});
+        // 24 characters, the longest address that counts as ordinary.
+        const domain = 'www.comparably-jobs.test';
+        expect(domain).toHaveLength(24);
+        SHAPES['ordinary address'] = {fields: KEYS.map((key) => fact(key, {source_domain: domain}))};
+        await open(page, 'ordinary address', true, {observedDomain: domain});
+        if (wide) await page.addStyleTag({content: WIDE_FONT_CSS});
+        for (let width = 740; width <= 860; width += 16) {
+            expect(Math.abs(await viewAt(page, width) - width)).toBeLessThanOrEqual(1);
+            const dates = await page.locator('.evidence-fact-row .evidence-verified').all();
+            const addresses = await page.locator('.evidence-fact-row .evidence-source a > span').all();
+            expect(dates).toHaveLength(7);
+            expect(addresses).toHaveLength(7);
+            for (const text of [...dates, ...addresses]) {
+                expect(await text.evaluate(lineCount), `lines at a ${width}px view`).toBe(1);
+            }
+        }
+    });
+}
+
+test('with every fact unknown at 1280px, the one row is within 84px and as tall signed in as out', async ({page}) => {
+    await page.setViewportSize({width: 1280, height: 900});
+    for (const wide of [false, true]) {
+        const heights: number[] = [];
+        for (const signedIn of [false, true]) {
+            await page.unrouteAll();
+            await open(page, 'all unknown', signedIn);
+            if (wide) await page.addStyleTag({content: WIDE_FONT_CSS});
+            const {unknown} = await measure(page);
+            expect(unknown).toHaveLength(1);
+            expect(unknown[0]).toBeLessThanOrEqual(84);
+            heights.push(unknown[0]);
+        }
+        expect(Math.abs(heights[0] - heights[1]), wide ? 'wider font' : 'host font').toBeLessThanOrEqual(1.5);
+    }
+});
+
+test('an observed address with a 63-character part does not run past a view at a 1100px window', async ({page}) => {
+    await page.setViewportSize({width: 1100, height: 900});
+    await open(page, 'all verified', true, {observedDomain: `${'a'.repeat(63)}.example.test`});
+    expect((await measure(page)).overflow).toBeLessThanOrEqual(1);
+    const past = await page.getByTestId('observation-details').evaluate((cell) => {
+        const view = cell.closest('[data-testid="company-view"]')!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return Math.max(...[...range.getClientRects()].map((box) => box.right - view.right));
+    });
+    expect(past).toBeLessThanOrEqual(0);
+});
+
+const LONG_ADDRESS = 'acme-manufacturing.wd5.myworkdayjobs.example/en-US/careers';
+
+async function openWithLongWebsite(page: Page): Promise<void> {
+    await page.route('**/api/**', (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (/\/api\/organizations\/\d+\/$/.test(path)) {
+            return route.fulfill(json({id: 1, name: 'Acme Robotics', funding_round: 'X', rto_policy: 'H',
+                url: `https://${LONG_ADDRESS}`, accelerated_vesting: false, avg_scores: []}));
+        }
+        return route.fulfill({status: 404, body: ''});
+    });
+    await page.route(`**${FIXTURE}*`, async (route) => {
+        const response = await route.fetch();
+        const html = (await response.text()).replace(/"url":\s*"[^"]*",?/g, '');
+        await route.fulfill({response, body: html});
+    });
+    await page.goto(FIXTURE);
+    await page.locator('.organization-row:visible').first().click();
+    await expect(page.getByTestId('company-detail-url').getByRole('link')).toHaveText(LONG_ADDRESS);
+}
+
+test('keyboard focus shows the whole of a cut web address and moves nothing', async ({page}) => {
+    await page.setViewportSize({width: 1280, height: 900});
+    await openWithLongWebsite(page);
+    await narrowMain(page, 520);
+    const link = page.getByTestId('company-detail-url').getByRole('link');
+    const full = page.locator('.company-view-url-full');
+    expect(await link.evaluate((node) => node.scrollWidth > node.clientWidth), 'the link is cut').toBe(true);
+    await expect(full).toBeHidden();
+    const card = page.locator('[data-testid="company-view"] .popup-details-scores');
+    const before = (await card.boundingBox())!;
+    // Tab order decides what is focus-visible, so reach the link by keyboard.
+    await page.getByTestId('company-view').locator('h2').first().focus();
+    for (let i = 0; i < 12 && !await link.evaluate((node) => node === document.activeElement); i++) {
+        await page.keyboard.press('Tab');
+    }
+    await expect(link).toBeFocused();
+    await expect(full).toBeVisible();
+    await expect(full).toHaveText(LONG_ADDRESS);
+    expect(await full.evaluate((node) => node.scrollWidth <= node.clientWidth), 'nothing of it is cut').toBe(true);
+    expect((await card.boundingBox())!.y).toBeCloseTo(before.y, 0);
+});
+
+test('at a phone width a long web address is whole, in the height of one line', async ({page}) => {
+    await page.setViewportSize({width: 375, height: 812});
+    await openWithLongWebsite(page);
+    const link = page.getByTestId('company-detail-url').getByRole('link');
+    const found = await link.evaluate((node) => ({
+        cut: node.scrollWidth > node.clientWidth,
+        height: node.getBoundingClientRect().height,
+        item: node.closest('li')!.getBoundingClientRect().height,
+    }));
+    expect(found.cut).toBe(false);
+    expect(found.item).toBeLessThanOrEqual(29);
+    expect(found.height).toBeGreaterThanOrEqual(27);
+});

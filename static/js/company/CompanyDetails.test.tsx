@@ -1071,6 +1071,58 @@ describe('CompanyDetails: the lower half (issue #619b)', () => {
             .toHaveAttribute('title', 'https://company-1.example');
     });
 
+    test('each verified fact\'s correction link carries that row\'s own field', async () => {
+        const onSuggestCorrection = jest.fn();
+        mockFetch([
+            ['/api/organizations/1/scores/', reply([])],
+            ['/api/organizations/1/provenance/', reply(provenance(1, {
+                fields: [fact('rto_policy', {value: 'Hybrid'}), fact('funding_round', {value: 'Public'})],
+            }))],
+        ]);
+        render(<CompanyDetails organization={company(1)} isAuthenticated onAsk={() => {}}
+                               onSuggestCorrection={onSuggestCorrection}/>);
+        for (const key of ['rto_policy', 'funding_round']) {
+            const row = await screen.findByTestId(`field-evidence-${key}`);
+            fireEvent.click(within(row).getByTestId(`suggest-correction-field-${key}`));
+            expect(onSuggestCorrection).toHaveBeenLastCalledWith('company_evidence', key);
+        }
+    });
+
+    test.each([
+        ['ordinary', 'www.example.test', null],
+        ['long, with parts that fit', 'careers.international-holdings.example.test', null],
+        ['with a part no cell can hold', `${'a'.repeat(63)}.example.test`, 'evidence-long-part'],
+    ])('an observed address that is %s', async (_kind, domain, wrapper) => {
+        mockFetch([
+            ['/api/organizations/1/scores/', reply([])],
+            ['/api/organizations/1/provenance/', reply(provenance(1, {
+                latest_observation: {observed_domain: domain, observed_at: '2026-01-01T00:00:00Z'},
+            }))],
+        ]);
+        render(<CompanyDetails organization={company(1)} isAuthenticated={false} onAsk={() => {}}
+                               onSuggestCorrection={() => {}}/>);
+        const cell = (await screen.findByTestId('observation-details')).querySelector('dd')!;
+        expect(cell).toHaveTextContent(domain);
+        expect(cell.querySelector('.evidence-long-part')?.className ?? null).toBe(wrapper);
+    });
+
+    test.each([
+        ['https://www.example.test/', 'www.example.test', false],
+        ['https://acme-manufacturing.wd5.myworkdayjobs.example/careers', 'acme-manufacturing.wd5.myworkdayjobs.example/careers', true],
+    ])('the website %s, whole for a keyboard user when it is long', async (url, address, long) => {
+        mockFetch([['/api/organizations/1/scores/', reply([])]]);
+        render(<CompanyDetails organization={company(1, {url})} isAuthenticated={false} onAsk={() => {}}
+                               onSuggestCorrection={() => {}}/>);
+        const detail = screen.getByTestId('company-detail-url');
+        const link = within(detail).getByRole('link');
+        expect(link).toHaveAccessibleName(address);
+        expect(link.classList.contains('company-view-url--long')).toBe(long);
+        // A second copy under the link, out of the accessibility tree; a short address has none.
+        expect(detail.querySelector('.company-view-url-full[aria-hidden="true"]')?.textContent ?? null)
+            .toBe(long ? address : null);
+        await act(async () => {});
+    });
+
     test('a jump to the evidence holds when the open jobs answer arrives late', async () => {
         const scrollIntoView = jest.fn();
         Element.prototype.scrollIntoView = scrollIntoView;

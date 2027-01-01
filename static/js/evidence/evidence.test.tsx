@@ -201,7 +201,8 @@ describe('EvidenceDetails', () => {
         expect(link).toHaveAttribute('href', 'https://example.com/about');
         expect(link).toHaveAttribute('target', '_blank');
         expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow');
-        expect(link).toHaveTextContent('example.com (opens in a new tab)');
+        expect(link).toHaveTextContent('example.com');
+        expect(link).toHaveAccessibleName('example.com (opens in a new tab)');
         expect(screen.queryByTestId('coverage-rating')).toBeNull();
         expect(screen.getByTestId('coverage-facts')).toHaveTextContent('1 of 7 tracked facts');
         expect(screen.getByTestId('field-status-rto_policy')).toHaveTextContent('Verified');

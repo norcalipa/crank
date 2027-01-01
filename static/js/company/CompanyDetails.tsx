@@ -191,18 +191,37 @@ export const CompanyDetailsSkeleton: React.FC<{
     </div>
 );
 
+// An ordinary address is never broken: its cell widens instead. A long one breaks after a dot, and one with a
+// part too long for any cell (over 40 characters) may break inside it rather than run past the view.
+const observedHost = (host?: string | null): React.ReactNode => {
+    if (!host) return 'Unknown domain';
+    if (host.length <= 24) return <span className="text-nowrap">{host}</span>;
+    const parts = <BreakableHost host={host}/>;
+    return host.split('.').some(part => part.length > 40) ? <span className="evidence-long-part">{parts}</span> : parts;
+};
+
+// A website address past this length can be cut by the one line it has.
+const LONG_ADDRESS = 32;
+
+const websiteLink = (url: string, href: string): React.ReactNode => {
+    const address = url.replace(/^https:\/\//i, '').replace(/\/$/, '');
+    const long = address.length > LONG_ADDRESS;
+    return (
+        <>
+            <a href={href} className={long ? 'company-view-url--long' : undefined} title={url} target="_blank"
+               rel="noopener noreferrer">{address}</a>
+            {/* The whole address under the cut one, for a keyboard user; the link's own name already has it. */}
+            {long && <span className="company-view-url-full" aria-hidden="true">{address}</span>}
+        </>
+    );
+};
+
 /**
  * The content of the company details: the details row and evidence chips, the
  * score card, the actions and profile facts, and "Data Freshness & Sources". It is not a dialog — no portal,
  * no overlay, no background lock, no focus trap — so the surface that shows it
  * decides how it is presented (issue #486).
  */
-// An ordinary address is never broken: its cell widens instead. A long one breaks after a dot.
-const observedHost = (host?: string | null): React.ReactNode => {
-    if (!host) return 'Unknown domain';
-    return host.length <= 24 ? <span className="text-nowrap">{host}</span> : <BreakableHost host={host}/>;
-};
-
 const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     organization,
     isAuthenticated = false,
@@ -274,14 +293,12 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
         if (retryFailures > 0) retryRef.current?.focus();
     }, [retryFailures]);
 
-    const fieldCorrectionButton = (
-        fieldKey: string, verb = 'Suggest a correction', joiner = 'to'
-    ) => isAuthenticated && (
+    const fieldCorrectionButton = (fieldKey: string) => isAuthenticated && (
         <button type="button" className="btn btn-link p-0 suggest-correction-field correction-action"
                 data-testid={`suggest-correction-field-${fieldKey}`}
                 onClick={() => onSuggestCorrection('company_evidence', fieldKey)}>
             <i className="fa-solid fa-pen-to-square" aria-hidden="true"></i>
-            {verb}<span className="visually-hidden"> {joiner} {fieldKeyLabel(fieldKey)}</span>
+            Suggest a correction<span className="visually-hidden"> to {fieldKeyLabel(fieldKey)}</span>
         </button>
     );
 
@@ -474,9 +491,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                         {rtoPolicy && detail('rto_policy', fieldKeyLabel('rto_policy'), 'fa-building', rtoPolicy,
                             profileFieldBadges('rto_policy', rtoPolicy))}
                         {organization.url && detail('url', 'Website', 'fa-link',
-                            website
-                                ? <a href={website} title={organization.url} target="_blank" rel="noopener noreferrer">{organization.url.replace(/^https:\/\//i, '').replace(/\/$/, '')}</a>
-                                : organization.url)}
+                            website ? websiteLink(organization.url, website) : organization.url)}
                     </ul>
                     <div className="company-view-chips" data-testid="company-view-chips">
                         {chipsEvidence ? <CompanyChips evidence={chipsEvidence}/> : provenanceLoading && (
