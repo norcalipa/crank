@@ -9,13 +9,16 @@ production settings and read the bytes those processes send.
 
 import base64
 import builtins
+import datetime
 import functools
 import gzip
 import http.client
+import ipaddress
 import logging
 import os
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -26,6 +29,10 @@ from pathlib import Path
 from unittest import mock
 
 import requests
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from django.db import connection
 from django.http import HttpResponse
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -57,9 +64,10 @@ class FakeServer:
         self.headers = {}
         self.hang = False
         self.released = threading.Event()
-        # A different status for the paths that end with a key of this.
+        # A different status for the paths that end with a key of this, and for
+        # the log stream named by one.
         self.statuses = {}
-        # Bytes to answer with, headers included.
+        # Bytes to answer with, headers included. ``endless`` follows them.
         self.raw = None
         # A chunk to repeat as a body, and the pause between two of them.
         self.endless = None
@@ -77,19 +85,21 @@ class FakeServer:
                         return
                 if owner.raw is not None:
                     self.wfile.write(owner.raw)
-                    return
-                status = owner.status
-                for suffix, other in owner.statuses.items():
-                    if self.path.endswith(suffix):
-                        status = other
-                self.send_response(status)
-                for name, value in owner.headers.items():
-                    self.send_header(name, value)
-                if owner.endless is None:
-                    self.send_header("Content-Length", "0")
+                    if owner.endless is None:
+                        return
+                else:
+                    status = owner.status
+                    for key, other in owner.statuses.items():
+                        if self.path.endswith(key) or self.headers["stream-name"] == key:
+                            status = other
+                    self.send_response(status)
+                    for name, value in owner.headers.items():
+                        self.send_header(name, value)
+                    if owner.endless is None:
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
                     self.end_headers()
-                    return
-                self.end_headers()
                 written = 0
                 try:
                     while written < ENDLESS_BYTES and not owner.released.is_set():
@@ -161,6 +171,38 @@ def _refused_url():
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     return f"http://127.0.0.1:{port}/api/default"
+
+
+def _serve_tls(fake, directory):
+    """Make ``fake`` speak TLS and return the certificate to trust it by."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    address = x509.IPAddress(ipaddress.ip_address("127.0.0.1"))
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([address]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    pem = directory / "server.pem"
+    pem.write_bytes(
+        certificate.public_bytes(serialization.Encoding.PEM)
+        + key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    fake.server.socket = context.wrap_socket(fake.server.socket, server_side=True)
+    return str(pem)
 
 
 def _environment(endpoint, token=TOKEN):
@@ -630,6 +672,19 @@ class EndpointFailureTests(_FastExport, SimpleTestCase):
                 self.assertTrue(messages[0].startswith(FAILING))
                 self.assertEqual(messages[1], RECOVERED)
 
+    def test_an_error_the_sdk_would_retry_is_sent_once(self):
+        # ``Retry-After`` is not read, so no answer is retried.
+        for status in (429, 502, 503, 504):
+            with self.subTest(status=status):
+                self.server.status = status
+                self.server.requests.clear()
+                with self.assertLogs("crank.telemetry", "WARNING"):
+                    exporter = self.start()
+                    self.heartbeat()
+                    _wait_for(lambda: exporter._failing and exporter._sending_since is None)
+                    telemetry.stop()
+                self.assertEqual(len(self.server.requests), 1)
+
     def test_a_failure_pauses_all_export(self):
         self.server.status = 500
         with mock.patch.object(telemetry, "PAUSE_SECONDS", 30.0):
@@ -702,7 +757,89 @@ class EndpointFailureTests(_FastExport, SimpleTestCase):
 
 
 class HostileAnswerTests(_FastExport, SimpleTestCase):
-    """Only the status and headers of an answer are read."""
+    """Only the status line of an answer is read."""
+
+    def send_one(self, exporter, server):
+        """Send one record and wait until the sender is done with the answer."""
+        started = time.monotonic()
+        self.heartbeat()
+        _wait_for(lambda: server.requests and exporter._sending_since is None, 5)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_headers_are_never_read(self):
+        # Each answer is one that ``http.client`` itself rejects or never
+        # finishes, so an upgrade that reads headers again fails here.
+        ok = b"HTTP/1.1 200 OK\r\n"
+        large = b"".join(b"X-%d: %s\r\n" % (n, b"x" * 60000) for n in range(101))
+        cookies = b"".join(b"Set-Cookie2: c%d=v\r\n" % n for n in range(101))
+        for name, raw, endless in (
+            ("large", ok + large + b"\r\n", None),
+            ("one line too long", ok + b"X: " + b"x" * 70000 + b"\r\n\r\n", None),
+            ("repeated", ok + b"X: y\r\n" * 101 + b"\r\n", None),
+            ("Set-Cookie2", ok + cookies + b"\r\n", None),
+            ("endless", ok, b"X: y\r\n" * 8192),
+        ):
+            with self.subTest(answer=name):
+                server = self.server
+                server.raw, server.endless = raw, endless
+                server.requests.clear()
+                server.written.clear()
+                with mock.patch.object(telemetry, "_warn") as warn:
+                    exporter = self.start()
+                    self.send_one(exporter, server)
+                    self.assertFalse(exporter._failing)
+                    if endless:
+                        _wait_for(lambda: server.written)
+                        self.assertLess(server.written[0], UNREAD_BYTES)
+                    session = exporter._log_exporters["crank_app"]._client._transport._session
+                    self.assertEqual(len(session.cookies), 0)
+                    telemetry.stop()
+                warn.assert_not_called()
+
+    def test_an_interim_or_unknown_answer_is_a_failure_and_is_read_once(self):
+        interim = b"HTTP/1.1 100 Continue\r\n\r\n"
+        for name, raw, endless in (
+            ("endless 100 Continue", interim, interim * 4096),
+            ("switching protocols", b"HTTP/1.1 101 Switching Protocols\r\n\r\n", None),
+            ("unknown protocol", b"HTTP/2.0 200 OK\r\n\r\n", None),
+            ("status line too long", b"HTTP/1.1 200 " + b"x" * 70000 + b"\r\n\r\n", None),
+        ):
+            with self.subTest(answer=name):
+                server = self.server
+                server.raw, server.endless = raw, endless
+                server.requests.clear()
+                server.written.clear()
+                with mock.patch.object(telemetry, "_warn") as warn:
+                    exporter = self.start()
+                    self.send_one(exporter, server)
+                    self.assertTrue(exporter._failing)
+                    if endless:
+                        _wait_for(lambda: server.written)
+                        self.assertLess(server.written[0], UNREAD_BYTES)
+                    telemetry.stop()
+                self.assertEqual(warn.call_count, 1)
+
+    def test_a_connection_with_unread_bytes_is_never_reused(self):
+        session = telemetry._session()
+        self.addCleanup(session.close)
+        self.server.headers = {"X-Unread": "y"}
+        response = session.post(self.server.url, timeout=5)
+        self.assertTrue(response.raw._original_response.will_close is True)
+        self.assertEqual(dict(response.headers), {})
+        self.assertEqual(response.status_code, 200)
+
+    def test_headers_are_not_read_over_tls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            certificate = _serve_tls(self.server, Path(directory))
+            self.server.raw = b"HTTP/1.1 200 OK\r\n" + b"X: y\r\n" * 101 + b"\r\n"
+            url = self.server.url.replace("http://", "https://")
+            with mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_CERTIFICATE": certificate}):
+                with mock.patch.object(telemetry, "_warn") as warn:
+                    exporter = self.start(url)
+                    self.send_one(exporter, self.server)
+                    self.assertFalse(exporter._failing)
+                    telemetry.stop()
+        warn.assert_not_called()
 
     def test_no_body_is_read_whatever_the_answer(self):
         chunk = b"x" * 65536
@@ -770,7 +907,7 @@ class HostileAnswerTests(_FastExport, SimpleTestCase):
                 self.server.raw = raw
                 source = logging.getLogger(source)
                 with mock.patch.object(source, "disabled", False):
-                    # Another thread still hears what urllib3 says of it.
+                    # A client that parses the headers does complain.
                     with self.assertLogs(source, "WARNING"):
                         requests.post(self.server.url, timeout=5)
                     self.server.requests.clear()
@@ -781,52 +918,91 @@ class HostileAnswerTests(_FastExport, SimpleTestCase):
                         time.sleep(0.3)
                     self.assertEqual(len(self.server.requests), 1)
                     self.assertFalse(exporter._failing)
-                    # Even unfiltered, what the sender logs is not sent.
-                    self.server.requests.clear()
-                    with mock.patch.object(source, "filters", []), mock.patch.object(
-                        logging.getLogger(), "handlers", [telemetry._handler]
-                    ), mock.patch.object(logging, "lastResort", None):
-                        self.heartbeat()
-                        _wait_for(lambda: self.server.requests)
-                        time.sleep(0.3)
-                    self.assertEqual(len(self.server.requests), 1)
                     telemetry.stop()
+
+    def test_what_the_sender_thread_logs_is_not_sent(self):
+        exporter = self.start()
+        sending = exporter._log_exporters["crank_app"]
+        export = sending.export
+
+        def noisy(batch):
+            logging.getLogger("urllib3.connection").warning("from the sender")
+            return export(batch)
+
+        with mock.patch.object(sending, "export", side_effect=noisy), mock.patch.object(
+            logging.getLogger(), "handlers", [telemetry._handler]
+        ), mock.patch.object(logging.getLogger("urllib3.connection"), "disabled", False):
+            self.heartbeat()
+            _wait_for(lambda: self.server.requests)
+            time.sleep(0.3)
+        self.assertEqual(len(self.server.requests), 1)
 
     def test_a_batch_stuck_in_flight_is_reported_once(self):
-        self.server.hang = True
-        with mock.patch.object(telemetry, "BATCH_TIMEOUT_SECONDS", 30.0):
-            with mock.patch.object(telemetry, "STUCK_SECONDS", 0.2):
-                with self.assertLogs("crank.telemetry", "WARNING") as logs:
-                    exporter = self.start()
-                    self.heartbeat()
-                    _wait_for(lambda: self.server.requests)
-                    self.heartbeat()
-                    self.assertFalse(exporter._failing)
-                    time.sleep(0.25)
-                    telemetry.record_span("GET /", {}, 1, 2)
-                    self.assertTrue(exporter._failing)
-                    self.heartbeat()
-                    self.server.hang = False
-                    self.server.released.set()
-                    _wait_for(lambda: not exporter._failing)
-                    telemetry.stop()
-        messages = [r.getMessage() for r in logs.records]
-        self.assertEqual(len(messages), 2, messages)
-        self.assertTrue(messages[0].startswith(FAILING))
-        self.assertEqual(messages[1], RECOVERED)
+        # A span and a record each notice it: a command may only have records.
+        for name, notice in (
+            ("span", lambda: telemetry.record_span("GET /", {}, 1, 2)),
+            ("record", self.heartbeat),
+        ):
+            with self.subTest(noticed_by=name):
+                self.server.hang = True
+                self.server.released.clear()
+                self.server.requests.clear()
+                with mock.patch.object(telemetry, "BATCH_TIMEOUT_SECONDS", 30.0):
+                    with mock.patch.object(telemetry, "STUCK_SECONDS", 0.2):
+                        with self.assertLogs("crank.telemetry", "WARNING") as logs:
+                            exporter = self.start()
+                            self.heartbeat()
+                            _wait_for(lambda: self.server.requests)
+                            self.heartbeat()
+                            self.assertFalse(exporter._failing)
+                            time.sleep(0.25)
+                            notice()
+                            self.assertTrue(exporter._failing)
+                            self.heartbeat()
+                            self.server.hang = False
+                            self.server.released.set()
+                            _wait_for(lambda: not exporter._failing)
+                            telemetry.stop()
+                messages = [r.getMessage() for r in logs.records]
+                self.assertEqual(len(messages), 2, messages)
+                self.assertTrue(messages[0].startswith(FAILING))
+                self.assertEqual(messages[1], RECOVERED)
 
     def test_one_failing_signal_neither_starves_the_other_nor_recovers_early(self):
-        for broken, healthy in (("/v1/traces", "/v1/logs"), ("/v1/logs", "/v1/traces")):
-            with self.subTest(broken=broken):
-                self.server.statuses = {broken: 500}
+        def span():
+            telemetry.record_span("GET /", {}, 1, 2)
+
+        def record(stream):
+            return functools.partial(telemetry.emit, stream, {"record_type": "heartbeat"})
+
+        senders = {
+            "traces": span,
+            "crank_app": record("crank_app"),
+            "crank_operation": record("crank_operation"),
+        }
+        for broken, healthy in (
+            ("traces", "crank_app"),
+            ("crank_app", "traces"),
+            ("crank_operation", "crank_app"),
+            ("crank_app", "crank_operation"),
+        ):
+            with self.subTest(broken=broken, healthy=healthy):
+                key = "/v1/traces" if broken == "traces" else broken
+                self.server.statuses = {key: 500}
                 self.server.requests.clear()
 
-                def sent(path):
-                    return sum(t.endswith(path) for t, _, _ in self.server.requests)
+                def sent(signal):
+                    return sum(
+                        t.endswith("/v1/traces")
+                        if signal == "traces"
+                        else h["stream-name"] == signal and t.endswith("/v1/logs")
+                        for t, h, _ in list(self.server.requests)
+                    )
 
                 def more():
-                    self.heartbeat()
-                    telemetry.record_span("GET /", {}, 1, 2)
+                    # The failing one is always first in the queue.
+                    senders[broken]()
+                    senders[healthy]()
 
                 def keep_sending(condition):
                     _wait_for(lambda: more() or condition())
@@ -842,6 +1018,41 @@ class HostileAnswerTests(_FastExport, SimpleTestCase):
                 self.assertEqual(len(messages), 2, messages)
                 self.assertEqual(messages[1], RECOVERED)
 
+    def test_a_healthy_signal_alone_does_not_report_recovery(self):
+        self.server.statuses = {"/v1/traces": 500}
+        with self.assertLogs("crank.telemetry", "WARNING") as logs:
+            exporter = self.start()
+            telemetry.record_span("GET /", {}, 1, 2)
+            _wait_for(lambda: exporter._failing)
+            for sent in range(2, 7):
+                self.heartbeat()
+                _wait_for(lambda: len(self.server.requests) == sent)
+            _wait_for(lambda: exporter._sending_since is None)
+            time.sleep(0.2)
+            self.assertTrue(exporter._failing)
+            telemetry.stop()
+        self.assertEqual(len(logs.records), 1)
+
+    def test_a_signal_that_works_again_before_another_fails_has_recovered(self):
+        with mock.patch.object(telemetry, "INTERVAL_SECONDS", 60.0):
+            with mock.patch.object(telemetry, "PAUSE_SECONDS", 0.0):
+                with mock.patch.object(telemetry, "_warn") as warn:
+                    exporter = self.start()
+                    self.server.statuses = {"crank_app": 500}
+                    self.heartbeat()
+                    exporter._flush()
+                    # In one pass the records now get through and the span fails.
+                    self.server.statuses = {"/v1/traces": 500}
+                    exporter._logs_first = True
+                    self.heartbeat()
+                    telemetry.record_span("GET /", {}, 1, 2)
+                    exporter._flush()
+                    self.server.statuses = {}
+                    telemetry.record_span("GET /", {}, 1, 2)
+                    exporter._flush()
+                    self.assertFalse(exporter._failing)
+                    telemetry.stop()
+        self.assertEqual(warn.call_args.args, (RECOVERED,))
 
 class EnvironmentTests(_FastExport, SimpleTestCase):
     """Variables the SDK and ``requests`` read change nothing that matters."""

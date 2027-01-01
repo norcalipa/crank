@@ -12,7 +12,7 @@ imported, no thread is started and nothing is logged.
 
 Telemetry never slows or breaks its caller. Records go into bounded queues and
 one daemon thread sends them. Each socket operation gets two seconds, only the
-status and headers of an answer are read, a batch is never kept for a later
+status line of an answer is read, a batch is never kept for a later
 attempt, one failure pauses all export in the process, and the flush at exit is
 bounded.
 """
@@ -67,8 +67,6 @@ _THREAD_NAME = "crank-telemetry"
 # Where the log handler is attached. The production settings stop "django" and
 # "django.db.backends" from reaching the root.
 _HANDLED_LOGGERS = (None, "users", "django", "django.db.backends")
-# urllib3 warns about an answer with bad headers, from the thread that reads it.
-_NOISY_LOGGERS = ("urllib3.connection", "urllib3.response")
 
 logger = logging.getLogger("crank.telemetry")
 
@@ -111,13 +109,45 @@ def _clean_attributes(attributes: Mapping[str, Any], nested: bool = True) -> dic
     return {key: value for key, value in cleaned.items() if value is not None}
 
 
-def _not_from_sender(record: logging.LogRecord) -> bool:
-    return record.threadName != _THREAD_NAME
-
-
 def _session() -> Any:
-    """A ``requests`` session that reads the status and headers of an answer."""
+    """A ``requests`` session that reads only the status line of an answer."""
+    import http.client
+
     import requests
+    from urllib3.connection import HTTPConnection, HTTPSConnection
+    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+
+    # This replaces private parts of http.client and urllib3. The tests with
+    # hostile headers in HostileAnswerTests fail if an upgrade bypasses it.
+    class _StatusLineResponse(http.client.HTTPResponse):
+        def begin(self):
+            # Headers can take hundreds of megabytes to parse, and any number
+            # of "100 Continue" answers can come before them. Read neither.
+            version, status, reason = self._read_status()
+            if not version.startswith("HTTP/1."):
+                raise http.client.UnknownProtocol(version)
+            self.version = 11
+            self.status, self.reason = status, reason.strip()
+            self.headers = self.msg = http.client.HTTPMessage()
+            # Unread bytes are left on the connection.
+            self.will_close = True
+
+    class _Connection(HTTPConnection):
+        response_class = _StatusLineResponse
+
+    class _TLSConnection(HTTPSConnection):
+        response_class = _StatusLineResponse
+
+    class _Pool(HTTPConnectionPool):
+        ConnectionCls = _Connection
+
+    class _TLSPool(HTTPSConnectionPool):
+        ConnectionCls = _TLSConnection
+
+    class _Adapter(requests.adapters.HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs):
+            super().init_poolmanager(*args, **kwargs)
+            self.poolmanager.pool_classes_by_scheme = {"http": _Pool, "https": _TLSPool}
 
     class _Session(requests.Session):
         def request(self, method, url, **kwargs):
@@ -125,18 +155,16 @@ def _session() -> Any:
             response = super().request(method, url, **kwargs)
             # Closed unread: a body can be huge, endless, slow or compressed.
             response.close()
-            self.cookies.clear()
-            if 300 <= response.status_code < 400:
-                # The SDK counts a redirect as delivered, and nothing was.
+            if response.status_code >= 300:
+                # The SDK counts a redirect as delivered, and nothing was. It
+                # would also retry some errors, without the ``Retry-After``
+                # header that says when.
                 response.status_code = 400
             return response
 
-        def get_redirect_target(self, response):
-            # Otherwise ``requests`` reads the body of a redirect that it was
-            # told not to follow.
-            return None
-
     session = _Session()
+    session.mount("http://", _Adapter())
+    session.mount("https://", _Adapter())
     # No proxy and no netrc: either could replace the address or the token.
     session.trust_env = False
     return session
@@ -167,8 +195,6 @@ class _Exporter:
         sdk_logger.setLevel(logging.CRITICAL + 1)
         sdk_logger.propagate = False
         sdk_logger.addHandler(logging.NullHandler())
-        for name in _NOISY_LOGGERS:
-            logging.getLogger(name).addFilter(_not_from_sender)
 
         self._spans = collections.deque(maxlen=QUEUE_LIMIT)
         self._logs = collections.deque(maxlen=QUEUE_LIMIT)
@@ -349,11 +375,12 @@ class _Exporter:
             for _ in range(size):
                 stream, record = self._logs.popleft()
                 streams[stream].append(record)
-            for stream, records in streams.items():
-                yield "logs", self._log_exporters[stream], records
+            # Each stream is a signal of its own, and a broken one goes last.
+            for stream in sorted(streams, key=self._broken.__contains__):
+                yield stream, self._log_exporters[stream], streams[stream]
 
     def _check_stuck(self) -> None:
-        # An answer whose headers trickle in restarts the socket timeout for
+        # An answer whose status line trickles in restarts the socket timeout for
         # ever, so the sender cannot report this itself.
         since = self._sending_since
         if since is not None and time.monotonic() - since > STUCK_SECONDS:
