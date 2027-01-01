@@ -55,8 +55,10 @@ ordinary non-dev disable message — the hook branch never runs outside dev).
 ## CI
 
 `.github/workflows/playwright-django.yml` runs the same two passes on
-`ubuntu-latest` (Node 20 / Python 3.12 / Redis service): normal pass with
-`--grep-invert '@outage'`, then `CRANK_E2E_PROVIDER_FAILURE=1 --grep '@outage'`, then a
+`ubuntu-latest` (Node 20 / Python 3.12 / Redis service). The normal pass is split
+into two parallel shards (`--shard=1/2` and `--shard=2/2`), each limited to 45
+minutes; the `django-e2e` check passes only if both shards do. Normal pass with
+`--grep-invert '@outage'`, then (shard 1 only) `CRANK_E2E_PROVIDER_FAILURE=1 --grep '@outage'`, then a
 best-effort sanitized-capture pass. It is triggered both by pushes to `main`
 and by **pull requests targeting `main`** (same path filter — exact parity
 between the two triggers is asserted by `crank/tests/test_django_e2e_workflow.py`),
@@ -65,8 +67,11 @@ and the filter covers the system under test as well as the harness
 configs, `package-lock.json`), so a UI-only regression cannot merge without
 starting this workflow. The Django tier
 is an actual PR merge gate — a regression in these files cannot merge before
-the workflow executes. Artifacts: `playwright-report/` (on failure) and
-`e2e/artifacts/captures/` (always).
+the workflow executes. Artifacts: `playwright-report-shard-<n>` (on failure) and
+`django-e2e-captures` (always, from shard 1).
+
+Locally the main server listens on port 4174; set `CRANK_E2E_PORT` to move it
+(`CRANK_E2E_STORED_PORT` moves the second server, default 4175).
 
 ## Skip ledger (named, greppable)
 
