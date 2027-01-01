@@ -80,6 +80,22 @@ describe('FitSection (issue #486, AC 15-16)', () => {
         expect(screen.getByRole('heading', {level: 4, name: /Does not meet/})).toBeInTheDocument();
     });
 
+    // Issue #619b: beside the score card there is room for the head only; the rows go under both.
+    test('the figures and legend are one block and the groups another, under one section', async () => {
+        renderFit();
+        await screen.findByTestId('fit-ready');
+        const section = screen.getByTestId('company-fit');
+        const [head, groups] = Array.from(section.children);
+        expect(section.children).toHaveLength(2);
+        expect(head).toHaveClass('company-fit-head');
+        expect(head).toContainElement(screen.getByRole('heading', {level: 3}));
+        expect(head).toContainElement(screen.getByTestId('fit-ready'));
+        expect(groups).toHaveClass('company-fit-groups');
+        expect(groups).toContainElement(screen.getByTestId('fit-group-meets'));
+        expect(groups).toContainElement(screen.getByTestId('fit-group-unknown'));
+        expect(groups).not.toHaveAttribute('aria-busy');
+    });
+
     test('a row shows its label, observed value, evidence status and scope in words', async () => {
         global.fetch = jest.fn().mockResolvedValue(answer(fit({requirements: [
             req({scope: {countries: ['US'], role_families: ['Engineering']}}),
@@ -551,6 +567,7 @@ describe('the fit follows a saved priorities change (issue #486, F4)', () => {
         act(() => store.setPrioritiesRevision(7));
         expect(calls()).toBe(2);
         expect(screen.getByTestId('fit-ready')).toHaveAttribute('aria-busy', 'true');
+        expect(screen.getByTestId('fit-groups')).toHaveAttribute('aria-busy', 'true');
         expect(screen.getByTestId('fit-priorities-met')).toHaveTextContent('1 of 3');
         expect(screen.queryByTestId('fit-loading')).toBeNull();
         await act(async () => {

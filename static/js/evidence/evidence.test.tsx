@@ -1,13 +1,13 @@
 // Copyright (c) 2024 Isaac Adams
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 import '@testing-library/jest-dom';
-import {render, screen, within} from '@testing-library/react';
+import {fireEvent, render, screen, within} from '@testing-library/react';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as React from 'react';
 
 import EvidenceBadge from './EvidenceBadge';
-import EvidenceDetails, {EvidenceData, EvidenceSkeleton} from './EvidenceDetails';
+import EvidenceDetails, {BreakableHost, EvidenceData, EvidenceSkeleton} from './EvidenceDetails';
 import EvidenceSummary from './EvidenceSummary';
 import {EVIDENCE_STATUS_META, EvidenceStatusKey, formatEvidenceDate} from '../labels';
 
@@ -206,7 +206,7 @@ describe('EvidenceDetails', () => {
         expect(screen.getByTestId('coverage-facts')).toHaveTextContent('1 of 7 tracked facts');
         expect(screen.getByTestId('field-status-rto_policy')).toHaveTextContent('Verified');
         expect(screen.queryByTestId('field-stale-rto_policy')).toBeNull();
-        expect(screen.getByTestId('field-evidence-rto_policy')).toHaveTextContent('Re-check every 90 days');
+        expect(screen.getByTestId('field-evidence-rto_policy')).toHaveTextContent('Re-checkEvery 90 days');
         expect(screen.getByTestId('field-evidence-rto_policy')).toHaveTextContent('Location: US');
         expect(screen.getByText('fix rto_policy')).toBeInTheDocument();
         expect(screen.getByTestId('field-unverified-funding_round')).toHaveTextContent('Funding Round');
@@ -238,10 +238,11 @@ describe('EvidenceDetails', () => {
         // Where the badge is read, the limit is said in the same colour, not as another muted line.
         const scoped = screen.getByTestId('field-scope-funding_round');
         expect(scoped).toHaveTextContent('Covers only Location: US');
+        expect(scoped.closest('.evidence-history')).toBeNull();
         expect(scoped).toHaveClass('evidence-scope-limited');
         expect(scoped).not.toHaveClass('text-muted');
         // A company-wide fact says so in its history; only a limit stands in the row.
-        expect(screen.getByTestId('field-scope-rto_policy').closest('details')).not.toBeNull();
+        expect(screen.getByTestId('field-scope-rto_policy').closest('.evidence-history')).not.toBeNull();
         expect(screen.getByTestId('field-scope-rto_policy')).toHaveTextContent('Company-wide');
 
         rerender(<EvidenceDetails evidence={evidence({fields: [
@@ -295,13 +296,88 @@ describe('EvidenceDetails', () => {
         expect(screen.getByTestId('field-evidence-locations')).toHaveTextContent('Verified Jan 1, 2024');
     });
 
-    test('check history details lists the four timestamps', () => {
+    test('"Check history" is a button that opens and closes its own panel of the four timestamps', () => {
         render(<EvidenceDetails evidence={evidence()}/>);
-        const details = screen.getByTestId('field-evidence-rto_policy').querySelector('details') as HTMLElement;
-        expect(details).toBeInTheDocument();
+        const toggle = screen.getByRole('button', {name: 'Check history for RTO Policy'});
+        const panel = document.getElementById(toggle.getAttribute('aria-controls')!) as HTMLElement;
+        expect(toggle).toHaveAttribute('type', 'button');
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(panel).not.toBeVisible();
         for (const label of ['Last checked', 'Last successful fetch', 'Last changed', 'Last verified']) {
-            expect(within(details).getByText(label)).toBeInTheDocument();
+            expect(within(panel).getByText(label)).toBeInTheDocument();
         }
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(panel).toBeVisible();
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(panel).not.toBeVisible();
+    });
+
+    test('two rows for one field each open their own history', () => {
+        const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+        render(<EvidenceDetails evidence={evidence({fields: [field() as never, field({value: 'Office'}) as never]})}/>);
+        const [first, second] = screen.getAllByRole('button', {name: 'Check history for RTO Policy'});
+        const [one, two] = [first, second].map(button => button.getAttribute('aria-controls')!);
+        expect(one).not.toBe(two);
+        fireEvent.click(second);
+        expect(document.getElementById(two)).toBeVisible();
+        expect(document.getElementById(one)).not.toBeVisible();
+        expect(first).toHaveAttribute('aria-expanded', 'false');
+        // No duplicate React keys either.
+        expect(error).not.toHaveBeenCalled();
+        error.mockRestore();
+    });
+
+    test('a fact without a re-check window has none in its history', () => {
+        render(<EvidenceDetails evidence={evidence({fields: [field({policy_days: undefined}) as never]})}/>);
+        expect(screen.getByTestId('field-evidence-rto_policy')).not.toHaveTextContent('Re-check');
+    });
+
+    test.each([
+        [{verified: 5, stale: 0, unknown: 2}, '5 verified · 2 unknown'],
+        [{verified: 0, stale: 1, unknown: 0}, '1 stale'],
+        [{verified: 3, stale: 2, unknown: 2}, '3 verified · 2 stale · 2 unknown'],
+    ])('fact coverage leaves out zero counts and keeps each count whole (%o)', (counts, words) => {
+        render(<EvidenceDetails evidence={evidence({summary: {...evidence().summary!, ...counts}})}/>);
+        const note = screen.getByTestId('coverage-facts').querySelector('.evidence-record-note')!;
+        expect(note.textContent).toBe(words);
+        for (const part of Array.from(note.children)) expect(part).toHaveClass('text-nowrap');
+    });
+
+    test('the unknown facts are named once, under their own label, with no badge', () => {
+        render(<EvidenceDetails evidence={evidence({unverified_fields: ['funding_round', 'locations']})}
+                                emptyAction={<button>Suggest a value</button>}/>);
+        const block = screen.getByTestId('unverified-fields');
+        expect(block).toHaveTextContent(
+            'Not yet verifiedFunding Round, LocationsNo source confirms these yet.Suggest a value');
+        expect(block.querySelector('.evidence-badge')).toBeNull();
+        expect(screen.queryByTestId('evidence-empty')).toBeNull();
+    });
+
+    test('with no evidence the row that names the facts says why, with the action beside it', () => {
+        render(<EvidenceDetails evidence={evidence({fields: [], unverified_fields: ['rto_policy']})}
+                                emptyAction={<button>Suggest a value</button>}/>);
+        const row = screen.getByTestId('unverified-fields').querySelector<HTMLElement>('.evidence-unknown-row')!;
+        expect(within(row).getByTestId('evidence-empty')).toHaveTextContent('No accepted evidence for any tracked fact');
+        expect(row.nextElementSibling).toBe(screen.getByRole('button', {name: 'Suggest a value'}));
+    });
+
+    test.each([
+        ['www.glassdoor.com', ['www.', 'glassdoor.com']],
+        ['careers.jobs.example.co', ['careers.', 'jobs.', 'example.co']],
+        ['localhost', ['localhost']],
+    ])('the address %s can break after a dot, but not before its last part', (host, parts) => {
+        const {container} = render(<BreakableHost host={host}/>);
+        expect(container.innerHTML).toBe(parts.join('<wbr>'));
+    });
+
+    test('a pending row leads with the observed words and keeps "Not yet reviewed" whole', () => {
+        render(<EvidenceDetails evidence={evidence({pending_review: [{field_key: 'rto_policy', review: 'pending',
+            observed_at: '2025-03-01T00:00:00Z', source_domain: 'other.com', observed_value: 'In office'}]})}/>);
+        const meta = screen.getByTestId('pending-review-rto_policy').querySelector('.evidence-row-meta')!;
+        expect(meta.firstElementChild).toHaveClass('evidence-observed-value');
+        expect(within(meta as HTMLElement).getByText('Not yet reviewed')).toHaveClass('text-nowrap');
     });
 
     test('pending review lists observed values as unverified text', () => {

@@ -70,7 +70,8 @@ function provenanceStub(kind: 'populated' | 'stale' | 'pending' | 'long') {
     });
     const base = {
         organization_id: 1, organization_modified: iso(1), organization_created: iso(400), latest_observation: null,
-        evidence_schema: 2, unverified_fields: [], pending_review: [] as unknown[],
+        evidence_schema: 2, pending_review: [] as unknown[],
+        unverified_fields: ['company_domain', 'company_name', 'funding_round', 'locations', 'public_status'],
         displayed_values: {rto_policy: 'Hybrid', accelerated_vesting: 'No'},
         summary: {verified: 2, stale: 0, unknown: 5, total: 7, fact_coverage: 2, last_verified_at: iso(2), pending_review: 0},
     };

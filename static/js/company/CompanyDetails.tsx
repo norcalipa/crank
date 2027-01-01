@@ -7,7 +7,7 @@ import {
 } from '../labels';
 import EvidenceBadge from '../evidence/EvidenceBadge';
 import EvidenceChips from '../evidence/EvidenceChips';
-import EvidenceDetails, {EvidenceFact, EvidenceSkeleton} from '../evidence/EvidenceDetails';
+import EvidenceDetails, {BreakableHost, EvidenceFact, EvidenceSkeleton} from '../evidence/EvidenceDetails';
 import {openAssistant, setPrioritiesEditorOpen} from '../workspace/store';
 import {safeHttpUrl} from '../safeUrl';
 import {prioritiesSurface} from '../priorities/surface';
@@ -197,6 +197,12 @@ export const CompanyDetailsSkeleton: React.FC<{
  * no overlay, no background lock, no focus trap — so the surface that shows it
  * decides how it is presented (issue #486).
  */
+// An ordinary address is never broken: its cell widens instead. A long one breaks after a dot.
+const observedHost = (host?: string | null): React.ReactNode => {
+    if (!host) return 'Unknown domain';
+    return host.length <= 24 ? <span className="text-nowrap">{host}</span> : <BreakableHost host={host}/>;
+};
+
 const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     organization,
     isAuthenticated = false,
@@ -280,9 +286,10 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
     );
 
     const emptyAction = isAuthenticated ? (
-        <button type="button" className="btn btn-sm btn-primary evidence-empty-action"
-                data-testid="evidence-empty-action"
+        <button type="button" className="btn btn-link p-0 correction-action"
+                data-testid={(provenance?.fields?.length ?? 0) > 0 ? 'suggest-correction-link' : 'evidence-empty-action'}
                 onClick={() => onSuggestCorrection('company_details')}>
+            <i className="fa-solid fa-pen-to-square" aria-hidden="true"></i>
             Suggest a value
         </button>
     ) : undefined;
@@ -354,11 +361,12 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                     <dd>
                         <span data-testid="last-updated">
                             {record.organization_modified
-                                ? `${formatRelativeTime(record.organization_modified)} (${formatDate(record.organization_modified)})`
+                                ? <>{formatRelativeTime(record.organization_modified)}{' '}
+                                    <span className="text-nowrap">({formatDate(record.organization_modified)})</span></>
                                 : 'Unknown'}
                         </span>
                         <span className="evidence-record-note" data-testid="last-updated-note">
-                            Editing the record does not re-verify facts.
+                            Editing the record does not <span className="text-nowrap">re-verify</span> facts.
                         </span>
                     </dd>
                 </div>
@@ -367,29 +375,24 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                     <dd data-testid="added-to-catalog">{formatDate(record.organization_created)}</dd>
                 </div>
                 {observed ? (
-                    <>
-                        <div className="evidence-record-wide" data-testid="observation-details">
-                            <dt>Observed Source</dt>
-                            <dd>
-                                {observed.observed_domain || 'Unknown domain'}
-                                {observed.is_verified === true && (
-                                    <span className="evidence-record-note">Accepted as evidence</span>
-                                )}
-                                {observed.is_verified === false && (
-                                    <span className="evidence-record-note" data-testid="observation-not-verified">
-                                        Not accepted evidence — shown for inspection only.
-                                    </span>
-                                )}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt>Last Observed</dt>
-                            <dd>
-                                {formatRelativeTime(observed.observed_at)}{' '}
-                                ({formatDate(observed.observed_at)})
-                            </dd>
-                        </div>
-                    </>
+                    <div className="evidence-record-wide" data-testid="observation-details">
+                        <dt>Observed Source</dt>
+                        <dd>
+                            {observedHost(observed.observed_domain)}
+                            <span className="evidence-record-note" data-testid="last-observed">
+                                Last observed {formatRelativeTime(observed.observed_at)}{' '}
+                                <span className="text-nowrap">({formatDate(observed.observed_at)})</span>
+                            </span>
+                            {observed.is_verified === true && (
+                                <span className="evidence-record-note">Accepted as evidence</span>
+                            )}
+                            {observed.is_verified === false && (
+                                <span className="evidence-record-note" data-testid="observation-not-verified">
+                                    Not accepted evidence — shown for inspection only.
+                                </span>
+                            )}
+                        </dd>
+                    </div>
                 ) : (
                     <div className="evidence-record-wide">
                         <dt>Observed Source</dt>
@@ -621,19 +624,6 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                             emptyAction={emptyAction}
                             recordFacts={recordFacts(provenance)}
                         />
-                        {isAuthenticated && (provenance.fields?.length ?? 0) > 0 && (
-                            <div className="mt-3 pt-3 border-top" data-testid="correction-action">
-                                <button type="button"
-                                        className="btn btn-sm btn-outline-light"
-                                        data-testid="suggest-correction-link"
-                                        onClick={() => onSuggestCorrection('company_details')}>
-                                    <i className="fa-solid fa-pen-to-square me-1" aria-hidden="true"></i>
-                                    {/* The one control for every fact without a link of its own. */}
-                                    {(provenance.unverified_fields?.length ?? 0) > 0
-                                        ? 'Suggest a value' : 'Choose a field to correct'}
-                                </button>
-                            </div>
-                        )}
                         {isAuthenticated && pendingCorrections.length > 0 && (
                             <div className="mt-3" data-testid="your-pending-corrections">
                                 <h4 className="h6 fw-semibold mb-1">Your pending suggestions</h4>

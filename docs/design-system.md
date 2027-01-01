@@ -89,17 +89,30 @@ but does not certify the profile value.
 
 ## Company view lower half (issue #619b)
 
-Fit and Open jobs (`.popup-details-sections`) take the whole width under the
-score card. Below them, "Data Freshness & Sources". Every label there is a 12px/600
-`dt` above its value, in the secondary colour; nothing is right-aligned.
+Below the header and actions come Fit, Open jobs (`.popup-details-sections`)
+and "Data Freshness & Sources". From 43rem of view width the head of Fit
+(`.company-fit-head`: heading, figures, legend) stands beside the score card;
+its groups (`.company-fit-groups`, two columns from 46rem) and Open jobs take
+the whole width under both. This needs CSS subgrid: before Chrome 117 and
+Safari 16, Fit and Open jobs take the whole width under the score card.
+
+Every label in the evidence section is a 12px/600 `dt` above its value, in the
+secondary colour; nothing is right-aligned.
 
 | Piece | Class | Notes |
 | --- | --- | --- |
-| Record facts | `dl.evidence-record` | Fact coverage, record last edited, added to catalog, observed source (with whether it was accepted as evidence) and last observed. From 46rem of view width one row of cells; below, as many 9.5rem columns as fit, the observed source on its own line. The crawler's extraction version and status words are not shown |
-| Verified or stale fact | `.evidence-fact-row` | Label and value with badge; the source link; "Verified <date>"; "Re-check every N days"; a scope only when it limits the fact; "Check history"; "Suggest a correction" when signed in. From 46rem of view width one row; below, stacked |
-| Check history | `details.evidence-timestamps` | Observed, covers (company-wide facts), last checked, last successful fetch, last changed, last verified. Opening it moves nothing sideways |
-| Facts without evidence | `.evidence-unknown-row` | One row, "Not yet verified", naming each fact. No per-fact link: one "Suggest a value" button under the section covers them |
-| Pending review, your pending suggestions | `.evidence-row` | The same label-above-value rows |
+| Record facts | `dl.evidence-record` | Fact coverage (a zero count is left out), record last edited, added to catalog, observed source (with "Last observed" and whether it was accepted as evidence). From 46rem of view width one row of cells; below, as many 9.5rem columns as fit, the observed source on its own line. The crawler's extraction version and status words are not shown |
+| Verified or stale fact | `.evidence-fact-row` | Label and value with badge, and a scope only when it limits the fact; the source link; "Verified <date>"; "Check history"; "Suggest a correction" when signed in. From 46rem of view width one row, the rows of `.evidence-table` sharing its columns (without subgrid each row sizes its own). From 25rem to 46rem the correction link ends the value's line. Below, stacked |
+| Check history | `button.evidence-history-toggle` and `dl.evidence-history` | A disclosure (`aria-expanded`, `aria-controls`). Its panel holds observed, covers (company-wide facts), re-check window, last checked, last successful fetch, last changed and last verified, and opens under the whole row, so nothing beside the button moves |
+| Facts without evidence | `.evidence-unknown-row` | One row, "Not yet verified", naming each fact. When signed in, one "Suggest a value" button stands beside it (under it below 25rem), outside the row, so the row is as tall signed out. No badge: the label says it |
+| Pending review | `.evidence-pending-item` | The observed words first, then date, source and "Not yet reviewed". Text only, so no 44px lines |
+| Your pending suggestions | `.evidence-row` | The same label-above-value rows |
+| Loading | `.evidence-skeleton` | From 46rem of view width each row is one line, like a loaded row |
+
+A web address breaks after a dot before it breaks inside a word
+(`BreakableHost`), an observed source of up to 24 characters is not broken at
+all, and a date in brackets stays whole. The row's source link,
+"Check history" and the correction link all take the 3px amber focus ring.
 
 Density budgets (`e2e/company-view-evidence.spec.ts`, in this host's font and a
 wider fallback one, with every fact unknown,
@@ -108,13 +121,14 @@ address):
 
 | Surface, at 1440 and 1280 unless stated | Budget |
 | --- | --- |
-| A verified fact | one row, at most **84px** (60px for a one-word value and one badge) |
+| A verified fact | one row, at most **84px** (60px for a one-word value and one badge), also with a conflict on "Series G or Later" at 1280 |
 | All the unknown facts together | one row, at most **84px**, as tall signed in as out |
+| A pending row with a sentence, at 1440 | at most **72px** |
 | The section, seven verified facts | at most **770px** (about 1560px before) |
 | The section, two verified facts and five unknown | at most **620px** |
 | The section, no evidence | at most **400px** |
 | A verified fact at 375px | at most **190px** |
-| Links, buttons and "Check history" in the section | at least **44px** when hit-tested, at every width |
+| Links and buttons in the section | at least **44px** when hit-tested, at every width |
 
 A long value, a long source address or a limit on what the fact covers adds
 lines, so such a row can be taller than these; nothing is cut and nothing runs

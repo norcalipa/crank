@@ -5775,40 +5775,40 @@ span.priority-chip-button { cursor: default; }
 
 .evidence-external-note { color: var(--bs-secondary-color); font-size: .75rem; }
 
-.evidence-timestamps { margin-block: 0; }
-
-.evidence-timestamps summary {
-    display: list-item;
-    list-style-position: inside;
-    inline-size: fit-content;
-    min-block-size: 44px;
-    padding-block: .6875rem;
-    margin-block-start: 0;
-    line-height: 1.5;
-    cursor: pointer;
+.evidence-history-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
     color: var(--bs-link-color);
+    font-size: .75rem;
+    white-space: nowrap;
 }
 
-.evidence-timestamps summary:focus-visible,
-.evidence-retry:focus-visible,
-.evidence-empty-action:focus-visible {
-    outline: 3px solid #93c5fd;
-    outline-offset: 2px;
+.evidence-history-toggle > i { width: .5rem; transition: transform .15s ease; }
+.evidence-history-toggle[aria-expanded="true"] > i { transform: rotate(90deg); }
+
+@media (prefers-reduced-motion: reduce) {
+    .evidence-history-toggle > i { transition: none; }
 }
 
-/* "Check history" takes no width of its own open or closed, so opening it moves nothing sideways; each
-   date sits under its label, in as many columns as there is room for. */
-.evidence-timestamps dl {
+/* Under the whole row, so opening it moves nothing beside its control. */
+.evidence-history:not([hidden]) {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
-    gap: .25rem .75rem;
-    contain: inline-size;
+    grid-template-columns: repeat(auto-fill, minmax(min(7.75rem, 100%), 1fr));
+    gap: .375rem .75rem;
+    flex: 1 0 100%;
+    order: 1;
+    margin: 0 0 .5rem;
 }
-.evidence-timestamps dt { font-size: .75rem; font-weight: 600; color: var(--bs-secondary-color); }
-.evidence-timestamps dd { margin: 0; white-space: nowrap; }
+.evidence-history dt { font-size: .75rem; font-weight: 600; color: var(--bs-secondary-color); }
+.evidence-history dd { margin: 0; font-size: .875rem; white-space: nowrap; }
 
-.evidence-retry,
-.evidence-empty-action {
+.evidence-retry {
     min-block-size: 44px;
     display: inline-flex;
     align-items: center;
@@ -5821,8 +5821,9 @@ span.priority-chip-button { cursor: default; }
 .evidence-skeleton-value { width: 9rem; height: 1.125rem; }
 .evidence-skeleton-meta { width: 18rem; height: .875rem; margin-block: .9375rem; }
 
-.evidence-meta a:focus-visible {
-    outline: 2px solid #93c5fd;
+.evidence-meta a:focus-visible,
+.evidence-history-toggle:focus-visible {
+    outline: 3px solid var(--bs-warning);
     outline-offset: 1px;
     border-radius: 2px;
 }
@@ -5854,7 +5855,7 @@ span.priority-chip-button { cursor: default; }
 
 .evidence-record {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
     gap: .75rem 1rem;
     margin-bottom: .75rem;
 }
@@ -5883,6 +5884,12 @@ span.priority-chip-button { cursor: default; }
 
 .evidence-row-meta { display: contents; }
 
+/* A limit on the fact stands beside its badge while there is room. */
+.evidence-scope-note { display: inline-block; font-size: .8125rem; line-height: 1.35; }
+
+/* What was seen but not accepted is text only: no 44px lines, the words first. */
+.evidence-pending-item .evidence-observed-value { flex: 1 0 100%; font-size: .8125rem; }
+
 .evidence-meta {
     display: inline-flex;
     align-items: center;
@@ -5908,22 +5915,16 @@ span.priority-chip-button { cursor: default; }
 
 .evidence-source a > i { flex: none; font-size: .6875rem; }
 
-.evidence-row .correction-action { font-size: .8125rem; }
+.evidence-row .correction-action,
+.evidence-unknown-group > .correction-action { font-size: .8125rem; }
 
-.evidence-row-meta .evidence-timestamps summary { font-size: .75rem; }
-
-.evidence-timestamps { flex: 0 0 auto; }
-.evidence-timestamps[open] { flex: 1 0 100%; }
+/* With no accepted fact the unknown row follows the record's cells at the same distance as a row follows
+   its heading. */
+.evidence-record + .evidence-unknown-group { margin-top: -.375rem; }
 
 .evidence-row + .evidence-row,
 .evidence-group + .evidence-group > .evidence-row:first-child {
     border-top: 1px solid var(--bs-border-color-translucent);
-}
-
-.evidence-empty {
-    padding: .75rem;
-    border: 1px solid var(--bs-border-color);
-    border-radius: var(--bs-border-radius);
 }
 
 .evidence-legend li + li { margin-top: .375rem; }
@@ -6828,58 +6829,145 @@ span.priority-chip-button { cursor: default; }
 .company-fit [aria-busy="true"]:not([role="status"]) {
     opacity: .75;
 }
-/* The lower half of the view (issue #619b). Fit and Open jobs take the whole width under the score
-   card, a step closer to it than the grid's own gap. */
+/* The lower half of the view (issue #619b). Fit and Open jobs take the whole width, a step closer to
+   what is above them than the grid's own gap. */
 .popup-details-sections {
     grid-column: 1 / -1;
     min-width: 0;
     margin-top: -.5rem;
 }
 
-/* With room, the record's facts share one row of cells and a fact is one row: label and value, what
-   backs them, the correction link. */
+/* Beside the score card there is room for the head of Fit (its figures and legend); its rows go under both,
+   in two columns when they fit. Row 3 takes what the card is taller than the actions. */
+/* Without subgrid (before Chrome 117 and Safari 16) Fit and Open jobs stay whole, under the score card:
+   placed without it, they would be drawn over the card. */
+@supports (grid-template-rows: subgrid) {
+    @container company-view (min-width: 43rem) {
+        /* The block of sections lies across the card's column from row 3: the card stays above it, so every
+           part of it can still be pressed and selected. */
+        .company-view .popup-details-scores { position: relative; }
+
+        .company-view .popup-details-grid:has(> .popup-details-sections) {
+            grid-template-rows: auto auto 1fr auto auto;
+            grid-template-areas: "meta meta" "main score" "fit score" "rows rows" "jobs jobs";
+        }
+
+        .company-view .popup-details-sections {
+            display: grid;
+            grid-area: 3 / 1 / 6 / -1;
+            grid-template-columns: subgrid;
+            grid-template-rows: subgrid;
+            margin-top: 0;
+        }
+
+        .company-view .popup-details-sections > .company-fit {
+            display: grid;
+            grid-area: 1 / 1 / 3 / -1;
+            grid-template-columns: subgrid;
+            grid-template-rows: subgrid;
+            margin-top: 0 !important;
+            padding-top: 0;
+            border-top: 0;
+        }
+
+        .company-view .company-fit > .company-fit-head { grid-area: 1 / 1; padding-top: 1rem; border-top: 1px solid rgba(255, 255, 255, .1); }
+        .company-view .company-fit > .company-fit-groups { grid-area: 2 / 1 / 3 / -1; }
+        .company-view .popup-details-sections > .company-jobs { grid-area: 3 / 1 / 4 / -1; margin-top: 0 !important; }
+        .company-fit-head .company-fit-legend { margin-bottom: 0; }
+    }
+}
+
+@container company-view (min-width: 46rem) {
+    .company-view .company-fit-groups {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: .25rem 2rem;
+        align-items: start;
+    }
+
+    .company-view .company-fit-groups > p { grid-column: 1 / -1; }
+}
+
+/* With room, the record's facts share one row of cells. */
 @container company-view (min-width: 46rem) {
     .company-view .evidence-record {
         grid-template-columns: none;
         grid-auto-flow: column;
-        grid-auto-columns: minmax(0, 1fr);
+        grid-auto-columns: minmax(min-content, 1fr);
     }
 
     .company-view .evidence-record > .evidence-record-wide { grid-column: auto; }
 
-    .company-view :is(.evidence-fact-row, .evidence-pending-item) {
+    /* A long address widens its own cell, at the others' cost, before it breaks inside a word. */
+    .company-view .evidence-record > .evidence-record-wide dd { overflow-wrap: break-word; }
+
+    /* Every row shares the same columns: the value, its source, when it was verified, its history, its
+       correction. The value takes all the room the others leave. */
+    .company-view .evidence-table {
         display: grid;
-        grid-template-columns: clamp(11rem, calc(55cqw - 20rem), 17.5rem) minmax(0, 1fr) auto;
+        grid-template-columns: minmax(13rem, 1fr) fit-content(17rem) auto auto auto;
+        column-gap: 1rem;
+    }
+
+    .company-view .evidence-table > * { grid-column: 1 / -1; }
+
+    .company-view .evidence-fact-row {
+        display: grid;
+        grid-template-columns: minmax(13rem, 1fr) fit-content(17rem) auto auto auto;
+        grid-template-columns: subgrid;
+        column-gap: 1rem;
+        align-items: start;
+        padding-bottom: 0;
+    }
+
+    /* The value's own padding: the controls beside it are 44px and read on its line. */
+    .company-view .evidence-fact-row > .evidence-fact { padding-bottom: .5rem; }
+
+    .company-view .evidence-fact-row :is(.evidence-source, .evidence-verified, .evidence-history-toggle),
+    .company-view .evidence-fact-row > .correction-action { margin-top: .5rem; min-height: 44px; }
+
+    .company-view .evidence-fact-row > .correction-action { grid-column: 5; grid-row: 1; white-space: nowrap; }
+
+    .company-view .evidence-history:not([hidden]) { grid-column: 1 / -1; grid-row: 2; }
+
+    .company-view .evidence-pending-item {
+        display: grid;
+        grid-template-columns: minmax(11rem, 17.5rem) minmax(0, 1fr);
+        column-gap: 1rem;
         align-items: start;
     }
 
-    .company-view .evidence-row-meta {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        column-gap: .5rem;
-        min-width: 0;
-    }
+    .company-view .evidence-pending-item .evidence-row-meta { display: grid; gap: .125rem; padding-top: .125rem; }
 
-    .company-view .evidence-row-meta > .evidence-meta {
-        flex: 0 1 auto;
-        min-height: 44px;
-    }
 
-    /* The open history fills what is left of its line, under its own control. */
-    .company-view .evidence-row-meta > .evidence-timestamps {
-        flex: 1 1 auto;
-        min-width: 6.5rem;
-        align-self: flex-start;
-    }
-
-    .company-view .evidence-row > .correction-action { white-space: nowrap; }
+    /* A loading row is one line, as tall as the row it stands for. */
+    .company-view .evidence-skeleton-row { flex-wrap: nowrap; justify-content: space-between; }
+    .company-view .evidence-skeleton-row > .evidence-fact { flex: 0 1 13rem; }
 }
 
-/* The narrowest views: re-check takes a line of its own, so "Check history" and the correction link
-   share the next one. */
-@container company-view (max-width: 28rem) {
-    .company-view .evidence-recheck { flex: 1 0 100%; }
+/* Between a phone and that: the correction link sits at the end of the value's line, what backs the value
+   on the line below. */
+@container company-view (min-width: 25.01rem) and (max-width: 45.99rem) {
+    .company-view .evidence-fact-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        padding-bottom: 0;
+    }
+
+    .company-view .evidence-fact-row > .evidence-row-meta { display: flex; flex-wrap: wrap; column-gap: .75rem; grid-column: 1 / -1; }
+    .company-view .evidence-fact-row > .correction-action { grid-column: 2; grid-row: 1; margin-top: .5rem; white-space: nowrap; }
+    .company-view .evidence-history:not([hidden]) { grid-column: 1 / -1; }
+}
+
+@container company-view (min-width: 25.01rem) {
+    .company-view .evidence-unknown-group { display: flex; align-items: flex-start; column-gap: .75rem; }
+    .company-view .evidence-unknown-group > .evidence-row { flex: 1 1 auto; min-width: 0; }
+    .company-view .evidence-unknown-group > .correction-action { flex: none; margin-top: .5rem; white-space: nowrap; }
+    /* The divider above runs over the control too. */
+    .company-view .evidence-group + .evidence-unknown-group { border-top: 1px solid var(--bs-border-color-translucent); }
+    /* The row keeps its place and height; the line it would draw is the group's. */
+    .company-view .evidence-group + .evidence-unknown-group > .evidence-row:first-child { border-top-color: transparent; margin-top: -1px; }
 }
 
 /* end issue #486 company view */

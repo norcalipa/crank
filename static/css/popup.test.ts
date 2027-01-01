@@ -1235,8 +1235,9 @@ describe('company view lower half (issue #619b)', () => {
     const section = popupCss.slice(popupCss.indexOf('/* issue #486 company view */'), popupCss.indexOf('/* end issue #486 company view */'));
     const wide = section.slice(section.indexOf('@container company-view (min-width: 46rem) {\n    .company-view .evidence-record'));
 
-    it('makes a fact one row with room: label and value, what backs them, the correction link', () => {
-        expect(wide).toMatch(/:is\(\.evidence-fact-row, \.evidence-pending-item\) \{\s*display: grid;/);
+    it('shares one set of columns between the fact rows, with a fallback without subgrid', () => {
+        expect(wide).toMatch(/\.evidence-table \{\s*display: grid;\s*grid-template-columns: minmax\(13rem, 1fr\) fit-content/);
+        expect(wide).toMatch(/\.evidence-fact-row \{\s*display: grid;\s*grid-template-columns: minmax\(13rem, 1fr\)[^;]*;\s*grid-template-columns: subgrid;/);
         expect(wide).toMatch(/\.evidence-record \{\s*grid-template-columns: none;\s*grid-auto-flow: column;/);
     });
 
@@ -1245,10 +1246,23 @@ describe('company view lower half (issue #619b)', () => {
         expect(popupCss).toMatch(/\.evidence-record dt,\s*\.evidence-fact dt \{[^}]*font-size: \.75rem;\s*font-weight: 600;/);
     });
 
-    it('keeps the source link a 44px target and the open history from widening its row', () => {
+    it('keeps the source link a 44px target and opens the history under the whole row', () => {
         expect(popupCss).toMatch(/\.evidence-source a \{[^}]*min-height: 44px;/);
-        expect(popupCss).toMatch(/\.evidence-timestamps dl \{[^}]*contain: inline-size;/);
-        expect(popupCss).toMatch(/\.evidence-timestamps dd \{[^}]*white-space: nowrap;/);
+        expect(popupCss).toMatch(/\.evidence-history-toggle \{[^}]*min-height: 44px;/);
+        expect(popupCss).toMatch(/\.evidence-history:not\(\[hidden\]\) \{[^}]*flex: 1 0 100%;/);
+        expect(popupCss).toMatch(/\.evidence-history dd \{[^}]*white-space: nowrap;/);
+    });
+
+    it('rings the row\'s links and "Check history" in the same amber', () => {
+        expect(popupCss).toMatch(
+            /\.evidence-meta a:focus-visible,\s*\.evidence-history-toggle:focus-visible \{\s*outline: 3px solid var\(--bs-warning\);/);
+    });
+
+    it('places Fit beside the score card only where subgrid exists', () => {
+        const guarded = section.slice(section.indexOf('@supports (grid-template-rows: subgrid)'));
+        expect(guarded).toMatch(/grid-template-areas: "meta meta" "main score" "fit score" "rows rows" "jobs jobs";/);
+        expect(section.slice(0, section.indexOf('@supports (grid-template-rows: subgrid)')))
+            .not.toContain('"fit score"');
     });
 
     it('gives Fit and Open jobs the whole width under the score card', () => {

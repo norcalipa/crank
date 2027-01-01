@@ -80,7 +80,7 @@ describe('CompanyView evidence status (#473)', () => {
         expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 1 of 2 dimensions');
         expect(screen.queryByTestId('coverage-rating')).toBeNull();
         expect(screen.getByTestId('last-updated').closest('.evidence-record > div')).toHaveTextContent('Record last edited');
-        expect(screen.getByText('Editing the record does not re-verify facts.')).toBeInTheDocument();
+        expect(screen.getByTestId('last-updated-note')).toHaveTextContent('Editing the record does not re-verify facts.');
         expect(screen.getByTestId('field-stale-rto_policy')).toBeInTheDocument();
         expect(screen.getByTestId('field-review-rto_policy')).toHaveTextContent('Conflicting observation');
         const link = screen.getByTestId('field-source-link-rto_policy');
@@ -361,7 +361,7 @@ describe('CompanyView evidence status (#473)', () => {
         })));
         open();
         const row = await screen.findByTestId('field-evidence-rto_policy');
-        const history = row.querySelector('.evidence-timestamps') as HTMLElement;
+        const history = row.querySelector('.evidence-history') as HTMLElement;
         expect(history).toHaveTextContent('Last checkedNever');
         expect(history).toHaveTextContent('Last successful fetchNever');
         expect(history).toHaveTextContent('Last changedNever');

@@ -43,6 +43,7 @@ export interface EvidenceData {
 interface EvidenceDetailsProps {
     evidence: EvidenceData;
     renderFieldAction?: (fieldKey: string, verb?: string, joiner?: string) => React.ReactNode;
+    // The one control for every fact without evidence; it sits beside the row that names them.
     emptyAction?: React.ReactNode;
     // Facts about the record itself, as more cells of the list that leads with fact coverage.
     recordFacts?: React.ReactNode;
@@ -58,8 +59,17 @@ export const EvidenceFact: React.FC<{label: string; children: React.ReactNode}> 
     </dl>
 );
 
+/** A web address breaks after a dot (not the last one), never inside a word while there is another choice. */
+export const BreakableHost: React.FC<{host: string}> = ({host}) => (
+    <>
+        {host.split('.').map((part, index, all) => (
+            <React.Fragment key={index}>{part}{index < all.length - 1 && '.'}{index < all.length - 2 && <wbr/>}</React.Fragment>
+        ))}
+    </>
+);
+
 const SourceText: React.FC<{field: EvidenceField}> = ({field}) => {
-    const domain = field.source_domain || 'unknown source';
+    const domain = <BreakableHost host={field.source_domain || 'unknown source'}/>;
     if (field.source_url) {
         return (
             <a href={field.source_url} target="_blank" rel="noopener noreferrer nofollow"
@@ -85,7 +95,7 @@ export const EvidenceSkeleton: React.FC = () => (
             ))}
         </div>
         {[0, 1, 2].map(index => (
-            <div className="evidence-row" key={index} aria-hidden="true">
+            <div className="evidence-row evidence-skeleton-row" key={index} aria-hidden="true">
                 <div className="evidence-fact">
                     <span className="company-view-bone evidence-skeleton-label"></span>
                     <span className="company-view-bone evidence-skeleton-value"></span>
@@ -95,6 +105,99 @@ export const EvidenceSkeleton: React.FC = () => (
         ))}
     </div>
 );
+
+/**
+ * One verified or stale fact. The check history opens under the whole row, not beside its own control, so
+ * pressing "Check history" moves neither the control nor anything next to it.
+ */
+const FactRow: React.FC<{field: EvidenceField; action?: React.ReactNode}> = ({field, action}) => {
+    const [open, setOpen] = React.useState(false);
+    const key = field.field_key;
+    // Its own for every row, also when two rows name one field.
+    const historyId = React.useId();
+    const status: EvidenceStatusKey = field.status || (field.stale ? 'stale' : 'verified');
+    const review = field.review && field.review !== 'none' ? field.review : null;
+    const limit = partialScopeWords(field.scope);
+    const badge = (
+        <EvidenceBadge status={status} fieldLabel={fieldKeyLabel(key)}
+                       lastVerifiedAt={field.last_verified_at}
+                       testId={`field-status-${key}`}/>
+    );
+    return (
+        <div className="evidence-row evidence-fact-row" data-testid={`field-evidence-${key}`}>
+            <EvidenceFact label={fieldKeyLabel(key)}>
+                <span className="evidence-value" data-testid={`field-value-${key}`}>
+                    {field.value}
+                </span>{' '}
+                {status === 'stale'
+                    ? <span data-testid={`field-stale-${key}`}>{badge}</span>
+                    : badge}
+                {review && (
+                    <>
+                        {' '}
+                        <EvidenceBadge status={review} testId={`field-review-${key}`}/>
+                    </>
+                )}
+                {limit !== null && (
+                    <>
+                        {' '}
+                        <span className="evidence-scope-note evidence-scope-limited" data-testid={`field-scope-${key}`}>
+                            Covers only {limit}
+                        </span>
+                    </>
+                )}
+            </EvidenceFact>
+            <div className="evidence-row-meta">
+                <span className="evidence-meta evidence-source">
+                    <span className="visually-hidden">Source: </span><SourceText field={field}/>
+                </span>
+                <span className="evidence-meta evidence-verified text-muted">
+                    {field.last_verified_at ? `Verified ${formatEvidenceDate(field.last_verified_at)}` : 'Never verified'}
+                </span>
+                <button type="button" className="evidence-history-toggle" aria-expanded={open} aria-controls={historyId}
+                        onClick={() => setOpen(value => !value)}>
+                    <i className="fa-solid fa-caret-right" aria-hidden="true"></i>
+                    Check history<span className="visually-hidden"> for {fieldKeyLabel(key)}</span>
+                </button>
+            </div>
+            <dl id={historyId} className="evidence-history" hidden={!open}>
+                <div>
+                    <dt>Observed</dt>
+                    <dd>{formatEvidenceDate(field.observed_at)}</dd>
+                </div>
+                {limit === null && (
+                    <div>
+                        <dt>Covers</dt>
+                        <dd data-testid={`field-scope-${key}`}>{COMPANY_WIDE_LABEL}</dd>
+                    </div>
+                )}
+                {field.policy_days ? (
+                    <div>
+                        <dt>Re-check</dt>
+                        <dd>Every {field.policy_days} days</dd>
+                    </div>
+                ) : null}
+                <div>
+                    <dt>Last checked</dt>
+                    <dd>{dateOrNever(field.last_checked_at)}</dd>
+                </div>
+                <div>
+                    <dt>Last successful fetch</dt>
+                    <dd>{dateOrNever(field.last_successful_fetch_at)}</dd>
+                </div>
+                <div>
+                    <dt>Last changed</dt>
+                    <dd>{dateOrNever(field.last_changed_at)}</dd>
+                </div>
+                <div>
+                    <dt>Last verified</dt>
+                    <dd>{dateOrNever(field.last_verified_at)}</dd>
+                </div>
+            </dl>
+            {action}
+        </div>
+    );
+};
 
 const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
     evidence, renderFieldAction, emptyAction, recordFacts
@@ -118,7 +221,14 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
                         <dd>
                             {summary.fact_coverage} of {summary.total} tracked facts
                             <span className="evidence-record-note">
-                                {summary.verified} verified · {summary.stale} stale · {summary.unknown} unknown
+                                {([['verified', summary.verified], ['stale', summary.stale], ['unknown', summary.unknown]] as const)
+                                    .filter(([, count]) => count > 0)
+                                    .map(([word, count], index) => (
+                                        <React.Fragment key={word}>
+                                            {index > 0 && ' · '}
+                                            <span className="text-nowrap">{count} {word}</span>
+                                        </React.Fragment>
+                                    ))}
                             </span>
                         </dd>
                     </div>
@@ -130,117 +240,42 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
                     Counted as unknown because it covers only part of the company: {partial.join('; ')}.
                 </p>
             )}
-            {fields.length === 0 && (
-                <div className="evidence-empty mt-2" data-testid="evidence-empty">
-                    <p className="mb-2">No accepted evidence for any tracked fact. Until a source is accepted, these
-                        facts stay unknown.</p>
+            {fields.length === 0 && unverified.length === 0 && (
+                <div data-testid="evidence-empty">
+                    <p className="mb-2">No accepted evidence for any tracked fact.</p>
                     {emptyAction}
                 </div>
             )}
             {fields.length > 0 && (
                 <div className="mt-2 evidence-group" data-testid="field-evidence">
                     <h4 className="h6 fw-semibold mt-3 mb-1">Field evidence</h4>
-                    {fields.map(field => {
-                        const key = field.field_key;
-                        const status: EvidenceStatusKey = field.status || (field.stale ? 'stale' : 'verified');
-                        const review = field.review && field.review !== 'none' ? field.review : null;
-                        const limit = partialScopeWords(field.scope);
-                        const badge = (
-                            <EvidenceBadge status={status} fieldLabel={fieldKeyLabel(key)}
-                                           lastVerifiedAt={field.last_verified_at}
-                                           testId={`field-status-${key}`}/>
-                        );
-                        return (
-                            <div className="evidence-row evidence-fact-row" key={key}
-                                 data-testid={`field-evidence-${key}`}>
-                                <EvidenceFact label={fieldKeyLabel(key)}>
-                                    <span className="evidence-value" data-testid={`field-value-${key}`}>
-                                        {field.value}
-                                    </span>{' '}
-                                    {status === 'stale'
-                                        ? <span data-testid={`field-stale-${key}`}>{badge}</span>
-                                        : badge}
-                                    {review && (
-                                        <>
-                                            {' '}
-                                            <EvidenceBadge status={review} testId={`field-review-${key}`}/>
-                                        </>
-                                    )}
-                                </EvidenceFact>
-                                <div className="evidence-row-meta">
-                                    <span className="evidence-meta evidence-source">
-                                        <span className="visually-hidden">Source: </span><SourceText field={field}/>
-                                    </span>
-                                    <span className="evidence-meta text-muted">
-                                        {field.last_verified_at ? `Verified ${formatEvidenceDate(field.last_verified_at)}` : 'Never verified'}
-                                    </span>
-                                    {field.policy_days ? (
-                                        <span className="evidence-meta evidence-recheck text-muted">Re-check every {field.policy_days} days</span>
-                                    ) : null}
-                                    {limit !== null && (
-                                        <span className="evidence-meta evidence-scope-limited" data-testid={`field-scope-${key}`}>
-                                            Covers only {limit}
-                                        </span>
-                                    )}
-                                    <details className="evidence-timestamps small">
-                                        <summary>
-                                            Check history<span className="visually-hidden"> for {fieldKeyLabel(key)}</span>
-                                        </summary>
-                                        <dl className="mb-0">
-                                            <div>
-                                                <dt>Observed</dt>
-                                                <dd>{formatEvidenceDate(field.observed_at)}</dd>
-                                            </div>
-                                            {limit === null && (
-                                                <div>
-                                                    <dt>Covers</dt>
-                                                    <dd data-testid={`field-scope-${key}`}>{COMPANY_WIDE_LABEL}</dd>
-                                                </div>
-                                            )}
-                                            <div>
-                                                <dt>Last checked</dt>
-                                                <dd>{dateOrNever(field.last_checked_at)}</dd>
-                                            </div>
-                                            <div>
-                                                <dt>Last successful fetch</dt>
-                                                <dd>{dateOrNever(field.last_successful_fetch_at)}</dd>
-                                            </div>
-                                            <div>
-                                                <dt>Last changed</dt>
-                                                <dd>{dateOrNever(field.last_changed_at)}</dd>
-                                            </div>
-                                            <div>
-                                                <dt>Last verified</dt>
-                                                <dd>{dateOrNever(field.last_verified_at)}</dd>
-                                            </div>
-                                        </dl>
-                                    </details>
-                                </div>
-                                {renderFieldAction?.(key)}
-                            </div>
-                        );
-                    })}
+                    <div className="evidence-table">
+                        {fields.map((field, index) => (
+                            <FactRow key={`${field.field_key}-${index}`} field={field} action={renderFieldAction?.(field.field_key)}/>
+                        ))}
+                    </div>
                 </div>
             )}
-            {/* The facts without evidence are one row: the same words once, not one row each. */}
+            {/* The facts without evidence are one row: the same words once, not one row each. Their one control
+                stands beside the row, not in it, so the row is as tall for a reader who has no control. */}
             {unverified.length > 0 && (
-                <div className="evidence-group" data-testid="unverified-fields">
+                <div className="evidence-group evidence-unknown-group" data-testid="unverified-fields">
                     <div className="evidence-row evidence-unknown-row">
                         <EvidenceFact label="Not yet verified">
-                            <EvidenceBadge status="unknown"/>{' '}
                             {unverified.map((key, index) => (
                                 <React.Fragment key={key}>
                                     {index > 0 && ', '}
                                     <span data-testid={`field-unverified-${key}`}>{fieldKeyLabel(key)}</span>
                                 </React.Fragment>
                             ))}
-                            {fields.length > 0 && (
-                                <span className="evidence-record-note">
-                                    No source confirms {unverified.length === 1 ? 'this' : 'these'} yet.
-                                </span>
-                            )}
+                            <span className="evidence-record-note" data-testid={fields.length > 0 ? undefined : 'evidence-empty'}>
+                                {fields.length > 0
+                                    ? `No source confirms ${unverified.length === 1 ? 'this' : 'these'} yet.`
+                                    : 'No accepted evidence for any tracked fact. Until a source is accepted, these facts stay unknown.'}
+                            </span>
                         </EvidenceFact>
                     </div>
+                    {emptyAction}
                 </div>
             )}
             {pending.length > 0 && (
@@ -256,16 +291,15 @@ const EvidenceDetails: React.FC<EvidenceDetailsProps> = ({
                                 <EvidenceBadge status={item.review}/>
                             </EvidenceFact>
                             <div className="evidence-row-meta">
-                                <span className="evidence-meta text-muted">
-                                    Observed {formatEvidenceDate(item.observed_at)} ·{' '}
-                                    {item.source_domain || 'unknown source'}
-                                </span>
-                                <span className="evidence-meta text-muted">Not yet reviewed</span>
                                 {item.observed_value && (
                                     <span className="evidence-meta evidence-observed-value">
                                         Observed, not verified: “{item.observed_value}”
                                     </span>
                                 )}
+                                <span className="evidence-meta text-muted">
+                                    <span>Observed {formatEvidenceDate(item.observed_at)} ·{' '}
+                                    <BreakableHost host={item.source_domain || 'unknown source'}/> · <span className="text-nowrap">Not yet reviewed</span></span>
+                                </span>
                             </div>
                         </div>
                     ))}

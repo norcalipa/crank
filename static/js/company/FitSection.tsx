@@ -321,6 +321,8 @@ const FitSection = React.forwardRef<HTMLHeadingElement, FitSectionProps>(({
     }, [state, onSettled]);
 
     let body: React.ReactNode;
+    // The rows, in their own block: beside the score card there is room for the figures, under it for these.
+    let groups: React.ReactNode = null;
     if (!isAuthenticated || state.kind === 'signed-out') {
         body = (
             <p className="mb-0" data-testid="fit-sign-in">
@@ -395,6 +397,10 @@ const FitSection = React.forwardRef<HTMLHeadingElement, FitSectionProps>(({
                     </p>
                 )}
                 <FitLegend/>
+            </div>
+        );
+        groups = (
+            <div className="company-fit-groups" data-testid="fit-groups" aria-busy={refreshing || undefined}>
                 {FIT_GROUPS.map(group => {
                     const rows = fit.requirements.filter(item => fitGroupOf(item) === group.key)
                         .sort((a, b) => Number(a.counted === false) - Number(b.counted === false));
@@ -425,10 +431,13 @@ const FitSection = React.forwardRef<HTMLHeadingElement, FitSectionProps>(({
 
     return (
         <section ref={sectionRef} className="company-fit mt-3" data-testid="company-fit" aria-labelledby={titleId}>
-            <h3 id={titleId} ref={headingRef} tabIndex={-1} className="h5 mb-2 company-jump-heading">
-                Fit with your priorities
-            </h3>
-            {body}
+            <div className="company-fit-head">
+                <h3 id={titleId} ref={headingRef} tabIndex={-1} className="h5 mb-2 company-jump-heading">
+                    Fit with your priorities
+                </h3>
+                {body}
+            </div>
+            {groups}
         </section>
     );
 });

@@ -25,6 +25,7 @@ const provenance = (id: number, overrides: Record<string, unknown> = {}) => ({
         observed_at: '2025-01-10T12:00:00Z', scope: {}, last_checked_at: null, last_successful_fetch_at: null,
         last_changed_at: null, last_verified_at: '2025-01-10T12:00:00Z', stale: false,
     }],
+    unverified_fields: ['funding_round'],
     ...overrides,
 });
 
@@ -146,7 +147,7 @@ describe('CompanyDetails', () => {
             .map(node => node.getAttribute('data-testid'));
         const order = ['popup-details-grid', 'company-view-meta', 'popup-details-score-card', 'rating-coverage',
             'company-handoff-actions', 'company-chat-cta', 'provenance-section', 'last-updated',
-            'added-to-catalog', 'no-observation', 'correction-action', 'suggest-correction-link'];
+            'added-to-catalog', 'no-observation', 'suggest-correction-link'];
         expect(ids.filter(id => order.includes(id as string))).toEqual(order);
     });
 
@@ -350,7 +351,7 @@ describe('CompanyDetails', () => {
 
             expect(screen.getByTestId('last-updated')).toHaveTextContent(/^Unknown$/);
             expect(screen.getByTestId('added-to-catalog')).toHaveTextContent(/^Unknown$/);
-            expect(screen.getByText('Last Observed').parentElement).toHaveTextContent('Last ObservedUnknown (Unknown)');
+            expect(screen.getByTestId('last-observed')).toHaveTextContent('Last observed Unknown (Unknown)');
         });
     });
 
@@ -967,10 +968,15 @@ describe('CompanyDetails: the lower half (issue #619b)', () => {
         await screen.findByTestId('field-evidence-rto_policy');
         const block = screen.getByTestId('unverified-fields');
         expect(block.querySelectorAll('.evidence-row')).toHaveLength(1);
-        expect(block).toHaveTextContent('Not yet verified? Unknown Funding Round, Locations');
+        expect(block).toHaveTextContent('Not yet verifiedFunding Round, Locations');
         expect(block).toHaveTextContent('No source confirms these yet.');
-        expect(within(block).queryByRole('button')).toBeNull();
-        fireEvent.click(screen.getByRole('button', {name: 'Suggest a value'}));
+        // The one control sits beside the row that names them, not in it.
+        expect(within(block.querySelector<HTMLElement>('.evidence-row')!).queryByRole('button')).toBeNull();
+        const buttons = within(block).getAllByRole('button');
+        expect(buttons).toHaveLength(1);
+        expect(buttons[0]).toHaveAccessibleName('Suggest a value');
+        expect(screen.getAllByRole('button', {name: 'Suggest a value'})).toHaveLength(1);
+        fireEvent.click(buttons[0]);
         expect(onSuggestCorrection).toHaveBeenCalledWith('company_details');
     });
 
@@ -980,10 +986,12 @@ describe('CompanyDetails: the lower half (issue #619b)', () => {
         expect(screen.getByTestId('unverified-fields')).toHaveTextContent('No source confirms this yet.');
     });
 
-    test('with every fact verified the general control chooses a field to correct', async () => {
+    test('with every fact verified the facts\' own links are the only correction controls', async () => {
         show({fields: [fact('rto_policy')], unverified_fields: []});
         await screen.findByTestId('field-evidence-rto_policy');
-        expect(screen.getByRole('button', {name: 'Choose a field to correct'})).toBeInTheDocument();
+        expect(screen.getByTestId('suggest-correction-field-rto_policy')).toBeInTheDocument();
+        expect(screen.queryByTestId('suggest-correction-link')).toBeNull();
+        expect(screen.queryByRole('button', {name: /Suggest a value|Choose a field/})).toBeNull();
     });
 
     test('every label in the section is a term above its value', async () => {
@@ -1007,8 +1015,19 @@ describe('CompanyDetails: the lower half (issue #619b)', () => {
             status: 'pending_internal', is_verified: accepted,
         }});
         const cell = await screen.findByTestId('observation-details');
-        expect(cell).toHaveTextContent(`example.com${words}`);
+        expect(cell).toHaveTextContent('example.comLast observed ');
+        expect(cell).toHaveTextContent(words);
         expect(screen.getByTestId('provenance-section')).not.toHaveTextContent('internal');
+    });
+
+    test.each([
+        ['www.glassdoor.example', 'www.glassdoor.example', 0],
+        ['careers.holdings.example.test', 'careers.<wbr>holdings.<wbr>example.test', 2],
+    ])('the observed source %s is kept whole when short and breaks after a dot when long', async (domain, html, breaks) => {
+        show({latest_observation: {observed_domain: domain, observed_at: '2026-01-01T00:00:00Z'}});
+        const cell = (await screen.findByTestId('observation-details')).querySelector('dd')!;
+        expect(cell.innerHTML).toContain(html);
+        expect(cell.querySelectorAll('wbr')).toHaveLength(breaks as number);
     });
 
     test('an observation without a domain says so', async () => {
@@ -1019,12 +1038,13 @@ describe('CompanyDetails: the lower half (issue #619b)', () => {
     test('the observed date and a company-wide scope are kept in the check history', async () => {
         show({fields: [fact('rto_policy'), fact('locations', {scope: {countries: ['US']}, source_url: null})]});
         const whole = await screen.findByTestId('field-evidence-rto_policy');
-        const history = whole.querySelector('.evidence-timestamps') as HTMLElement;
+        const history = whole.querySelector('.evidence-history') as HTMLElement;
         expect(history).toHaveTextContent(/Observed(Jan 1, 2026|Dec 31, 2025)/);
         expect(history).toHaveTextContent('CoversCompany-wide');
+        expect(history).toHaveTextContent('Re-checkEvery 90 days');
         const limited = screen.getByTestId('field-evidence-locations');
-        expect(limited.querySelector('.evidence-timestamps')).not.toHaveTextContent('Covers');
-        expect(within(limited).getByTestId('field-scope-locations').closest('details')).toBeNull();
+        expect(limited.querySelector('.evidence-history')).not.toHaveTextContent('Covers');
+        expect(within(limited).getByTestId('field-scope-locations').closest('.evidence-history')).toBeNull();
     });
 
     test('the closing bracket after "Field evidence" stays on the line with the link', async () => {

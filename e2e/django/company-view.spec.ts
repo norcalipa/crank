@@ -267,11 +267,12 @@ test.describe('company view (issue #486b)', () => {
         });
     }
 
-    // The first badge sits as close under what introduces the rows as it did
+    // The first row sits as close under what introduces the rows as it did
     // before each row got its own padding.
     for (const [company, introduction] of [
         [COMPANY, '[data-testid="field-evidence"] h4'],
-        ['E2E Gamma Works', '[data-testid="evidence-empty"]'],
+        // With no accepted fact what introduces the rows is the record's cells (issue #619b).
+        ['E2E Gamma Works', '[data-testid="coverage-summary"]'],
     ]) {
         test(`the first evidence row of ${company} adds no gap below its introduction (issue #574)`, async ({page}) => {
             await page.setViewportSize({width: 1280, height: 900});
@@ -365,14 +366,14 @@ test.describe('company view (issue #486b)', () => {
     });
 
     // Each evidence row, in document order, across both groups: where it and its
-    // content end, and where its badge sits under its label.
+    // content end, and where its value sits under its label.
     async function measureEvidenceRows(page: Page) {
         await opener(page).click();
         await expect(page.getByTestId('evidence-details')).toBeVisible();
         return page.locator('.evidence-row').evaluateAll((rows) => rows.map((row) => {
             const box = row.getBoundingClientRect();
             const label = row.querySelector('dt')!.getBoundingClientRect();
-            const badge = (row.querySelector('[class*="badge"]') as HTMLElement).getBoundingClientRect();
+            const value = row.querySelector('dd')!.getBoundingClientRect();
             const parts = [...row.children].flatMap((child) => (getComputedStyle(child).display === 'contents'
                 ? [...child.children] : [child]));
             return {
@@ -381,7 +382,7 @@ test.describe('company view (issue #486b)', () => {
                 height: box.height,
                 below: box.bottom - Math.max(...parts.map((part) => part.getBoundingClientRect().bottom)),
                 bottom: box.bottom,
-                labelToBadge: badge.top - label.bottom,
+                labelToValue: value.top - label.bottom,
             };
         }));
     }
@@ -406,19 +407,20 @@ test.describe('company view (issue #486b)', () => {
         });
     }
 
-    test('at 375px the row of unknown facts is as tall signed in as signed out, its badge right under its label (issues #574 and #619b)', async ({page}) => {
+    test('at 375px the row of unknown facts is as tall signed in as signed out, its value right under its label (issues #574 and #619b)', async ({page}) => {
         await page.setViewportSize({width: 375, height: 812});
         await login(page);
         await page.goto('/');
         const signedIn = (await measureEvidenceRows(page)).filter((row) => row.unknown);
+        await expect(page.getByTestId('suggest-correction-link')).toBeVisible();
         await page.context().clearCookies();
         await page.goto('/');
         const signedOut = (await measureEvidenceRows(page)).filter((row) => row.unknown);
         expect(signedIn).toHaveLength(1);
         expect(signedOut).toHaveLength(1);
         expect(Math.abs(signedIn[0].height - signedOut[0].height)).toBeLessThanOrEqual(1.5);
-        expect(signedOut[0].labelToBadge).toBeGreaterThanOrEqual(0);
-        expect(signedOut[0].labelToBadge).toBeLessThan(8);
+        expect(signedOut[0].labelToValue).toBeGreaterThanOrEqual(0);
+        expect(signedOut[0].labelToValue).toBeLessThan(8);
     });
 
     // Hands out the pending list from memory and stores nothing: the POST is stubbed
@@ -806,7 +808,7 @@ test.describe('company view (issue #486b)', () => {
                 if (assistant === 'open') await page.locator('[data-testid="assistant-launcher"]').click();
                 await page.locator('article[aria-label="View company: E2E Beta Labs"]').locator('visible=true').first().click();
                 await expect(view(page).getByTestId('provenance-section')).toBeVisible();
-                await view(page).locator('details').evaluateAll((nodes) => nodes.forEach((node) => { (node as HTMLDetailsElement).open = true; }));
+                for (const toggle of await view(page).locator('.evidence-history-toggle').all()) await toggle.click();
                 const result = await measureRows(page);
                 expect(result.rows, `rows measured (${assistant})`).toBeGreaterThan(8);
                 expect(result.problems, `${width}px, assistant ${assistant}`).toEqual([]);
@@ -1278,9 +1280,9 @@ test.describe('company view (issue #486b)', () => {
                 await page.locator('article[aria-label="View company: E2E Beta Labs"]').locator('visible=true').first().click();
                 await expect(view(page).getByTestId('provenance-section')).toBeVisible();
 
+                for (const toggle of await view(page).locator('.evidence-history-toggle').all()) await toggle.click();
                 const m = await page.evaluate(() => {
                     const root = document.querySelector('[data-testid="company-view"]')!;
-                    root.querySelectorAll('details').forEach((node) => { node.open = true; });
                     const rectsOf = (node: Element) => {
                         const range = document.createRange();
                         range.selectNodeContents(node);
@@ -1299,10 +1301,10 @@ test.describe('company view (issue #486b)', () => {
                         }
                         return lines;
                     };
-                    const values = [...root.querySelectorAll('.evidence-timestamps dl dd')].map((dd) => ({
+                    const values = [...root.querySelectorAll('.evidence-history dd')].map((dd) => ({
                         text: dd.textContent, lines: linesOf(dd),
                     }));
-                    const reaching = [...root.querySelectorAll('.evidence-timestamps dl dt')].flatMap((dt) => {
+                    const reaching = [...root.querySelectorAll('.evidence-history dt')].flatMap((dt) => {
                         const dd = dt.nextElementSibling!;
                         const labelBottom = Math.max(...rectsOf(dt).map((r) => r.bottom));
                         const valueTop = Math.min(...rectsOf(dd).map((r) => r.top));

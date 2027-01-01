@@ -84,6 +84,7 @@ describe('CompanyView', () => {
                             last_successful_fetch_at: null, last_changed_at: null,
                             last_verified_at: '2025-01-10T12:00:00Z', stale: false,
                         }],
+                        unverified_fields: ['funding_round'],
                     }),
                 });
             }
@@ -541,9 +542,8 @@ describe('CompanyView', () => {
         );
 
         await waitFor(() => {
-            expect(screen.getByTestId('correction-action')).toBeInTheDocument();
+            expect(screen.getByTestId('suggest-correction-link')).toBeInTheDocument();
         });
-        expect(screen.getByTestId('suggest-correction-link')).toBeInTheDocument();
     });
 
     test('the correction trigger reports company_details to the container and the view stays', async () => {
@@ -582,7 +582,8 @@ describe('CompanyView', () => {
         await waitFor(() => {
             expect(screen.getByTestId('provenance-section')).toBeInTheDocument();
         });
-        expect(screen.queryByTestId('correction-action')).toBeNull();
+        expect(screen.queryByTestId('suggest-correction-link')).toBeNull();
+        expect(screen.queryByTestId('suggest-correction-field-rto_policy')).toBeNull();
     });
 
     test('handles provenance fetch error gracefully', async () => {
