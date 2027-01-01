@@ -8,6 +8,9 @@ production settings and read the bytes those processes send.
 """
 
 import base64
+import builtins
+import functools
+import gzip
 import http.client
 import logging
 import os
@@ -22,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import requests
 from django.db import connection
 from django.http import HttpResponse
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -38,6 +42,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TOKEN = "o2oi_" + "t" * 24
 FAILING = "telemetry export is failing"
 RECOVERED = "telemetry export has recovered"
+# What an endless answer stops at, and how much of it a client that does not
+# read the body can be sent before its socket buffers are full.
+ENDLESS_BYTES = 256 * 1024 * 1024
+UNREAD_BYTES = 32 * 1024 * 1024
 
 
 class FakeServer:
@@ -49,6 +57,14 @@ class FakeServer:
         self.headers = {}
         self.hang = False
         self.released = threading.Event()
+        # A different status for the paths that end with a key of this.
+        self.statuses = {}
+        # Bytes to answer with, headers included.
+        self.raw = None
+        # A chunk to repeat as a body, and the pause between two of them.
+        self.endless = None
+        self.delay = 0.0
+        self.written = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -57,12 +73,32 @@ class FakeServer:
                 owner.requests.append((self.path, self.headers, body))
                 if owner.hang:
                     owner.released.wait(30)
+                    if owner.hang:
+                        return
+                if owner.raw is not None:
+                    self.wfile.write(owner.raw)
                     return
-                self.send_response(owner.status)
+                status = owner.status
+                for suffix, other in owner.statuses.items():
+                    if self.path.endswith(suffix):
+                        status = other
+                self.send_response(status)
                 for name, value in owner.headers.items():
                     self.send_header(name, value)
-                self.send_header("Content-Length", "0")
+                if owner.endless is None:
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 self.end_headers()
+                written = 0
+                try:
+                    while written < ENDLESS_BYTES and not owner.released.is_set():
+                        self.wfile.write(owner.endless)
+                        written += len(owner.endless)
+                        time.sleep(owner.delay)
+                except OSError:
+                    pass
+                owner.written.append(written)
 
             def log_message(self, *args):
                 pass
@@ -251,6 +287,9 @@ class InertTests(SimpleTestCase):
         with _environment("http://127.0.0.1:1"), mock.patch("django.apps.apps.ready", False):
             telemetry.start()
         self.assertIsNone(telemetry._handler)
+        telemetry.stop()
+        with _environment("http://127.0.0.1:1"), mock.patch("django.apps.apps.ready", False):
+            telemetry.start()
         telemetry.install()
         telemetry.install()
         for name in (None, "users"):
@@ -478,8 +517,11 @@ class RecordTests(ExportingMixin, SimpleTestCase):
             self.assertFalse(telemetry._handler._handled_elsewhere(record))
 
     def test_the_handler_skips_its_own_and_the_sdk_loggers(self):
-        for name in ("crank.telemetry", "opentelemetry.sdk"):
-            telemetry._handler.handle(logging.LogRecord(name, 30, "f", 1, "m", (), None))
+        for name, level in (
+            ("crank.telemetry", 30), ("opentelemetry.sdk", 30),
+            ("django.server", 40), ("django.request", 30),
+        ):
+            telemetry._handler.handle(logging.LogRecord(name, level, "f", 1, "m", (), None))
         telemetry.stop()
         self.assertEqual(self.server.records(), [])
 
@@ -538,8 +580,8 @@ class RecordTests(ExportingMixin, SimpleTestCase):
         self.assertNotIn(b"secret", self.server.requests[0][2])
 
 
-class EndpointFailureTests(SimpleTestCase):
-    """One warning when export starts failing, one when it recovers."""
+class _FastExport:
+    """A fake server, and a sender that does not make a test wait."""
 
     def setUp(self):
         self.server = FakeServer()
@@ -557,6 +599,10 @@ class EndpointFailureTests(SimpleTestCase):
 
     def heartbeat(self):
         telemetry.emit("crank_app", {"record_type": "heartbeat"})
+
+
+class EndpointFailureTests(_FastExport, SimpleTestCase):
+    """One warning when export starts failing, one when it recovers."""
 
     def test_each_failure_warns_once_then_once_on_recovery(self):
         for status, headers in (
@@ -653,6 +699,254 @@ class EndpointFailureTests(SimpleTestCase):
                 telemetry.record_span("GET /", {}, 1, 2)
             telemetry.stop()
         self.assertEqual(len(self.server.requests), 4)
+
+
+class HostileAnswerTests(_FastExport, SimpleTestCase):
+    """Only the status and headers of an answer are read."""
+
+    def test_no_body_is_read_whatever_the_answer(self):
+        chunk = b"x" * 65536
+        elsewhere = {"Location": "/elsewhere"}
+        huge = {"Content-Length": str(10**12)}
+        compressed = {"Content-Encoding": "gzip"}
+        for name, status, headers, body, delay, failing in (
+            ("endless", 200, {}, chunk, 0, False),
+            ("huge", 200, huge, chunk, 0, False),
+            ("gzip", 200, compressed, gzip.compress(bytes(2**24)), 0, False),
+            ("slow", 200, {}, b"x", 0.05, False),
+            ("slow gzip", 200, compressed, b"\x1f", 0.05, False),
+            ("moved", 302, elsewhere, chunk, 0, True),
+            ("temporary", 307, elsewhere, chunk, 0, True),
+            ("no location", 302, {}, chunk, 0, True),
+            ("error", 500, {}, chunk, 0, True),
+        ):
+            with self.subTest(answer=name):
+                server = self.server
+                server.status, server.headers = status, headers
+                server.endless, server.delay = body, delay
+                server.requests.clear()
+                server.written.clear()
+                with mock.patch.object(telemetry, "_warn") as warn:
+                    exporter = self.start()
+                    started = time.monotonic()
+                    self.heartbeat()
+                    # The server only stops writing once the client has closed.
+                    _wait_for(lambda: server.written)
+                    self.assertLess(time.monotonic() - started, 5)
+                    _wait_for(lambda: exporter._sending_since is None)
+                    self.assertEqual(exporter._failing, failing)
+                    telemetry.stop()
+                self.assertLess(server.written[0], UNREAD_BYTES)
+                self.assertEqual(warn.call_count, int(failing))
+                # A redirect is not followed.
+                self.assertEqual([t for t, _, _ in server.requests], ["/api/default/v1/logs"])
+
+    def test_cookies_are_neither_kept_nor_sent_back(self):
+        self.server.headers = {"Set-Cookie": "id=" + "c" * 4000}
+        exporter = self.start()
+        for sent in (1, 2, 3):
+            self.heartbeat()
+            _wait_for(lambda: len(self.server.requests) == sent)
+        telemetry.stop()
+        self.assertEqual([h["Cookie"] for _, h, _ in self.server.requests], [None] * 3)
+        session = exporter._log_exporters["crank_app"]._client._transport._session
+        self.assertEqual(len(session.cookies), 0)
+
+    def test_a_bad_header_neither_loops_nor_reaches_the_console(self):
+        for name, raw, source in (
+            (
+                "no colon",
+                b"HTTP/1.1 200 OK\r\nnot a header\r\nContent-Length: 0\r\n\r\n",
+                "urllib3.connection",
+            ),
+            (
+                "length and chunked",
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                "urllib3.response",
+            ),
+        ):
+            with self.subTest(answer=name):
+                self.server.raw = raw
+                source = logging.getLogger(source)
+                with mock.patch.object(source, "disabled", False):
+                    # Another thread still hears what urllib3 says of it.
+                    with self.assertLogs(source, "WARNING"):
+                        requests.post(self.server.url, timeout=5)
+                    self.server.requests.clear()
+                    exporter = self.start()
+                    with self.assertNoLogs("urllib3", "WARNING"):
+                        self.heartbeat()
+                        _wait_for(lambda: self.server.requests)
+                        time.sleep(0.3)
+                    self.assertEqual(len(self.server.requests), 1)
+                    self.assertFalse(exporter._failing)
+                    # Even unfiltered, what the sender logs is not sent.
+                    self.server.requests.clear()
+                    with mock.patch.object(source, "filters", []), mock.patch.object(
+                        logging.getLogger(), "handlers", [telemetry._handler]
+                    ), mock.patch.object(logging, "lastResort", None):
+                        self.heartbeat()
+                        _wait_for(lambda: self.server.requests)
+                        time.sleep(0.3)
+                    self.assertEqual(len(self.server.requests), 1)
+                    telemetry.stop()
+
+    def test_a_batch_stuck_in_flight_is_reported_once(self):
+        self.server.hang = True
+        with mock.patch.object(telemetry, "BATCH_TIMEOUT_SECONDS", 30.0):
+            with mock.patch.object(telemetry, "STUCK_SECONDS", 0.2):
+                with self.assertLogs("crank.telemetry", "WARNING") as logs:
+                    exporter = self.start()
+                    self.heartbeat()
+                    _wait_for(lambda: self.server.requests)
+                    self.heartbeat()
+                    self.assertFalse(exporter._failing)
+                    time.sleep(0.25)
+                    telemetry.record_span("GET /", {}, 1, 2)
+                    self.assertTrue(exporter._failing)
+                    self.heartbeat()
+                    self.server.hang = False
+                    self.server.released.set()
+                    _wait_for(lambda: not exporter._failing)
+                    telemetry.stop()
+        messages = [r.getMessage() for r in logs.records]
+        self.assertEqual(len(messages), 2, messages)
+        self.assertTrue(messages[0].startswith(FAILING))
+        self.assertEqual(messages[1], RECOVERED)
+
+    def test_one_failing_signal_neither_starves_the_other_nor_recovers_early(self):
+        for broken, healthy in (("/v1/traces", "/v1/logs"), ("/v1/logs", "/v1/traces")):
+            with self.subTest(broken=broken):
+                self.server.statuses = {broken: 500}
+                self.server.requests.clear()
+
+                def sent(path):
+                    return sum(t.endswith(path) for t, _, _ in self.server.requests)
+
+                def more():
+                    self.heartbeat()
+                    telemetry.record_span("GET /", {}, 1, 2)
+
+                def keep_sending(condition):
+                    _wait_for(lambda: more() or condition())
+
+                with self.assertLogs("crank.telemetry", "WARNING") as logs:
+                    exporter = self.start()
+                    keep_sending(lambda: sent(broken) >= 4 and sent(healthy) >= 3)
+                    self.assertTrue(exporter._failing)
+                    self.server.statuses = {}
+                    keep_sending(lambda: not exporter._failing)
+                    telemetry.stop()
+                messages = [r.getMessage() for r in logs.records]
+                self.assertEqual(len(messages), 2, messages)
+                self.assertEqual(messages[1], RECOVERED)
+
+
+class EnvironmentTests(_FastExport, SimpleTestCase):
+    """Variables the SDK and ``requests`` read change nothing that matters."""
+
+    def assert_sent_as_configured(self):
+        self.heartbeat()
+        telemetry.record_span("GET /", {}, 1, 2)
+        telemetry.stop()
+        credentials = base64.b64encode(f"crank:{TOKEN}".encode()).decode()
+        self.assertEqual(
+            [h["Authorization"] for _, h, _ in self.server.requests],
+            [f"Basic {credentials}"] * 2,
+        )
+        expected = {"service.name": "crank", "service.version": release.git_sha()}
+        ((resource, _),) = self.server.spans()
+        ((_, log_resource, _),) = self.server.records()
+        self.assertEqual((resource, log_resource), (expected, expected))
+
+    def test_a_proxy_receives_nothing(self):
+        proxy = FakeServer()
+        self.addCleanup(proxy.close)
+        address = proxy.url.removesuffix("/api/default")
+        variables = {name: address for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY")}
+        with mock.patch.dict(os.environ, {**variables, "NO_PROXY": "", "no_proxy": ""}):
+            self.start()
+            self.assert_sent_as_configured()
+        self.assertEqual(proxy.requests, [])
+
+    def test_surprising_sdk_variables_change_nothing_that_matters(self):
+        headers = "Authorization=Basic%20other,stream-name=other"
+        with mock.patch.dict(os.environ, {
+            "OTEL_EXPORTER_OTLP_HEADERS": headers,
+            "OTEL_EXPORTER_OTLP_TRACES_HEADERS": headers,
+            "OTEL_EXPORTER_OTLP_LOGS_HEADERS": headers,
+            "OTEL_RESOURCE_ATTRIBUTES": "user.name=someone,service.name=other",
+            "OTEL_SERVICE_NAME": "other",
+            "OTEL_TRACES_SAMPLER": "always_off",
+        }):
+            self.start()
+            self.assert_sent_as_configured()
+
+
+class FrameTests(SimpleTestCase):
+    def frames(self, call):
+        try:
+            call()
+        except LookupError as error:
+            return monitoring._exception_attributes(error)["frames"].split("\n")
+
+    def library(self, depth):
+        """A function that raises ``depth`` frames deep in an installed package."""
+        scope = {}
+        source = "def dive(n):\n    if not n:\n        raise LookupError\n    dive(n - 1)\n"
+        # The leading "<" keeps coverage from looking for the file.
+        exec(compile(source, "<x>/site-packages/package/module.py", "exec"), scope)
+        # Not a lambda: that would be a crank frame of its own.
+        return functools.partial(scope["dive"], depth - 1)
+
+    def test_the_innermost_crank_frame_replaces_the_oldest_of_six(self):
+        frames = self.frames(self.library(9))
+        self.assertEqual(len(frames), 6)
+        self.assertTrue(frames[0].startswith("crank/tests/test_telemetry.py:"), frames)
+        self.assertTrue(frames[0].endswith(":frames"), frames)
+        self.assertTrue(all(f.startswith("package/module.py:") for f in frames[1:]))
+
+    def test_a_trace_with_no_crank_frame_is_left_as_it_is(self):
+        try:
+            self.library(9)()
+        except LookupError as error:
+            trace = error.__traceback__.tb_next
+            frames = monitoring._exception_attributes(
+                LookupError().with_traceback(trace)
+            )["frames"].split("\n")
+        self.assertEqual(len(frames), 6)
+        self.assertTrue(all(f.startswith("package/module.py:") for f in frames), frames)
+
+    def test_the_query_counter_takes_no_frame(self):
+        def query():
+            telemetry._QueryCounter()(
+                lambda *args: self.library(1)(), "SELECT 1", (), False, {}
+            )
+
+        self.assertNotIn("crank/telemetry.py", "".join(self.frames(query)))
+
+
+class StartupErrorTests(ExportingMixin, SimpleTestCase):
+    def test_an_error_before_monitoring_can_be_imported_sends_its_type_only(self):
+        real = builtins.__import__
+
+        def broken(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "crank.services" and "monitoring" in (fromlist or ()):
+                raise ImportError("Django did not start")
+            return real(name, globals, locals, fromlist, level)
+
+        class Odd(Exception):
+            pass
+
+        with mock.patch.object(builtins, "__import__", broken):
+            __import__("os")  # Every other import still works.
+            telemetry.record_error(KeyError("secret"), route="/x/", method="GET")
+            telemetry.record_error(Odd("secret"))
+        telemetry.stop()
+        first, second = self.server.of_type("error")
+        self.assertEqual(first, {"record_type": "error", "exception_type": "KeyError"})
+        self.assertTrue(second["exception_type"].startswith("crank.tests.test_telemetry."))
 
 
 class ManageTests(SimpleTestCase):
@@ -768,6 +1062,13 @@ def boom(request, value):
     logger = logging.getLogger("scratch")
     logger.warning("logsecretmessage %s", request.POST.get("field"))
     logging.getLogger("users").error("usersecret %s", value)
+    logging.getLogger("django.security.DisallowedHost").error(
+        "Invalid HTTP_HOST header: %r", "hostnamesecret.example"
+    )
+    logging.getLogger("django.db.backends").warning(
+        "(%s) %s", "SELECT sqlsecretcolumn", ["sqlsecretparameter"]
+    )
+    logging.getLogger("django.request").error("requestsecret %s", request.path)
     raise ValueError("exceptionsecret " + value + request.POST.get("field", ""))
 
 
@@ -778,12 +1079,15 @@ urlpatterns = [
 """
 
 _COMMAND = """\
+import logging
+
 from django.core.management.base import BaseCommand
 from django.db import connection
 
 
 class Command(BaseCommand):
     def handle(self, *args, **options):
+        logging.getLogger("scratch.command").warning("commandlogsecret")
         with connection.cursor() as cursor:
             cursor.execute("SELECT %s AS sqlsecretcolumn", ["sqlsecretparameter"])
         raise RuntimeError("commandsecret " + " ".join(["exceptionsecret"]))
@@ -931,7 +1235,20 @@ class RawBytesTests(ScratchProject, SimpleTestCase):
         self.assertEqual(errors["ValueError"]["route"], "/boom/<str:value>/")
         self.assertEqual(len(server.of_type("error")), 3)
         logged = {a["logger"] for a in server.of_type("log")}
-        self.assertLessEqual({"scratch", "users"}, logged)
+        # "scratch.command" is logged by a command, which loads no middleware.
+        self.assertLessEqual(
+            {
+                "scratch", "scratch.command", "users", "django.security.DisallowedHost",
+                "django.db.backends", "django.request",
+            },
+            logged,
+        )
+        # runserver's access log repeats django.request, and 404s are not errors.
+        self.assertNotIn("django.server", logged)
+        self.assertEqual(
+            [a["level"] for a in server.of_type("log") if a["logger"] == "django.request"],
+            ["ERROR"],
+        )
         routes = {_values(span.attributes)["http.route"] for _, span in server.spans()}
         self.assertLessEqual(
             {"/help/", "/boom/<str:value>/", "/accounts/google/login/callback/",
@@ -1001,6 +1318,59 @@ telemetry.stop()
 """
 
 
+_LOGGERS_PROBE = """\
+import logging, sys
+sys.path.insert(0, {root!r})
+from crank import telemetry
+telemetry.start()
+import django
+django.setup()
+# The second setup, which ``runserver`` causes; it also loads the middleware.
+import crank.wsgi
+for name, level in (
+    ("crank.probe", 30), ("users", 40), ("django", 30), ("django.security.probe", 30),
+    ("django.db.backends", 30), ("django.db.backends.schema", 40),
+    ("django.request", 40), ("django.request", 30), ("django.server", 40),
+):
+    logging.getLogger(name).log(level, "messagesecret %s", "argumentsecret")
+telemetry.stop()
+"""
+
+
+class DjangoLoggerTests(ScratchProject, SimpleTestCase):
+    def test_each_event_is_one_record_under_every_logging_setting(self):
+        for environment in ("dev", "staging", "prod"):
+            with self.subTest(environment=environment):
+                server = FakeServer()
+                self.addCleanup(server.close)
+                self.export_to(server.url)
+                self.env["ENV"] = environment
+                result = subprocess.run(
+                    [sys.executable, "-c", _LOGGERS_PROBE.format(root=str(REPO_ROOT))],
+                    cwd=REPO_ROOT, env=self.env, capture_output=True, text=True,
+                    timeout=300,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+                expected = [
+                    ("crank.probe", "WARNING"),
+                    ("django", "WARNING"),
+                    ("django.db.backends", "WARNING"),
+                    ("django.db.backends.schema", "ERROR"),
+                    ("django.request", "ERROR"),
+                    ("django.security.probe", "WARNING"),
+                ]
+                # The second setup disables "users" under the dev settings, so
+                # it is not printed there either.
+                if environment != "dev":
+                    expected.append(("users", "ERROR"))
+                self.assertEqual(
+                    sorted((a["logger"], a["level"]) for a in server.of_type("log")),
+                    expected,
+                )
+                sent = b"".join(body for _, _, body in server.requests)
+                self.assertNotIn(b"secret", sent)
+
+
 class StartupTests(ScratchProject, SimpleTestCase):
     def probe(self):
         result = subprocess.run(
@@ -1020,6 +1390,29 @@ class StartupTests(ScratchProject, SimpleTestCase):
         self.assertEqual(lines, ["404 False", "[]", "1"])
         self.assertNotIn("telemetry", errors)
         self.assertEqual((lines, errors.count("\n")), (baseline[0], baseline[1].count("\n")))
+        self.assertEqual(server.requests, [])
+
+    def test_a_start_that_django_fails_sends_the_type_of_the_error(self):
+        server = FakeServer()
+        self.addCleanup(server.close)
+        self.export_to(server.url)
+        with (self.scratch / "scratch_settings.py").open("a", encoding="utf-8") as settings:
+            settings.write('INSTALLED_APPS += ["missing_secret_app"]\n')
+        self.manage("agent_noop", status=1)
+        self.assertEqual(
+            server.of_type("error"),
+            [{"record_type": "error", "exception_type": "ModuleNotFoundError"}],
+        )
+        self.assertEqual(len(server.records()), 1)
+
+    def test_an_invalid_sdk_limit_leaves_export_off_with_one_warning(self):
+        server = FakeServer()
+        self.addCleanup(server.close)
+        self.export_to(server.url)
+        self.env["OTEL_ATTRIBUTE_COUNT_LIMIT"] = "many"
+        lines, errors = self.probe()
+        self.assertEqual(lines[0], "404 False")
+        self.assertEqual(errors.count("telemetry export is off"), 1, errors[-3000:])
         self.assertEqual(server.requests, [])
 
     def test_without_the_sdk_the_app_starts_and_serves_with_one_warning(self):

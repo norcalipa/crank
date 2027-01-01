@@ -472,17 +472,29 @@ def _source_path(filename: str) -> str:
 
 
 def _exception_attributes(error: BaseException) -> dict:
-    """Type and innermost frames of an exception. Never its message."""
+    """Type and at most six frames of an exception. Never its message.
+
+    The frames are the innermost ones. If none of those is crank code, as with
+    a database error, the first gives way to the innermost crank frame.
+    """
     kind = type(error)
     name = kind.__qualname__
     if kind.__module__ != "builtins":
         name = f"{kind.__module__}.{name}"
     # walk_tb reads no source lines and no local variables.
     frames = [
-        f"{_source_path(frame.f_code.co_filename)}:{line}:{frame.f_code.co_name}"
+        (_source_path(frame.f_code.co_filename), line, frame.f_code.co_name)
         for frame, line in traceback.walk_tb(error.__traceback__)
     ]
-    return {"exception_type": name, "frames": "\n".join(frames[-_FRAME_LIMIT:])}
+    # The query counter's wrapper says nothing about where an error came from.
+    frames = [frame for frame in frames if frame[0] != "crank/telemetry.py"]
+    kept = frames[-_FRAME_LIMIT:]
+    if not any(path.startswith("crank/") for path, _, _ in kept):
+        own = [f for f in frames[:-_FRAME_LIMIT] if f[0].startswith("crank/")]
+        if own:
+            kept[0] = own[-1]
+    text = "\n".join(f"{path}:{line}:{function}" for path, line, function in kept)
+    return {"exception_type": name, "frames": text}
 
 
 def record_error(

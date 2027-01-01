@@ -11,9 +11,10 @@ Export is off unless both ``OTEL_EXPORTER_OTLP_ENDPOINT`` and
 imported, no thread is started and nothing is logged.
 
 Telemetry never slows or breaks its caller. Records go into bounded queues and
-one daemon thread sends them. A batch gets two seconds and is never kept for a
-later attempt, one failure pauses all export in the process, and the flush at
-exit is bounded.
+one daemon thread sends them. Each socket operation gets two seconds, only the
+status and headers of an answer are read, a batch is never kept for a later
+attempt, one failure pauses all export in the process, and the flush at exit is
+bounded.
 """
 
 from __future__ import annotations
@@ -56,10 +57,18 @@ PAUSE_SECONDS = 30.0
 # includes loading the SDK.
 FLUSH_SECONDS = 2.5
 HEARTBEAT_SECONDS = 300.0
+# A batch still being sent after this long is reported as a failure.
+STUCK_SECONDS = 30.0
 READINESS_ROUTE = "healthz/ready/"
 
 _STRING_LIMIT = 4000
 _INT_LIMIT = 2**63
+_THREAD_NAME = "crank-telemetry"
+# Where the log handler is attached. The production settings stop "django" and
+# "django.db.backends" from reaching the root.
+_HANDLED_LOGGERS = (None, "users", "django", "django.db.backends")
+# urllib3 warns about an answer with bad headers, from the thread that reads it.
+_NOISY_LOGGERS = ("urllib3.connection", "urllib3.response")
 
 logger = logging.getLogger("crank.telemetry")
 
@@ -102,12 +111,42 @@ def _clean_attributes(attributes: Mapping[str, Any], nested: bool = True) -> dic
     return {key: value for key, value in cleaned.items() if value is not None}
 
 
+def _not_from_sender(record: logging.LogRecord) -> bool:
+    return record.threadName != _THREAD_NAME
+
+
+def _session() -> Any:
+    """A ``requests`` session that reads the status and headers of an answer."""
+    import requests
+
+    class _Session(requests.Session):
+        def request(self, method, url, **kwargs):
+            kwargs["stream"] = True
+            response = super().request(method, url, **kwargs)
+            # Closed unread: a body can be huge, endless, slow or compressed.
+            response.close()
+            self.cookies.clear()
+            if 300 <= response.status_code < 400:
+                # The SDK counts a redirect as delivered, and nothing was.
+                response.status_code = 400
+            return response
+
+        def get_redirect_target(self, response):
+            # Otherwise ``requests`` reads the body of a redirect that it was
+            # told not to follow.
+            return None
+
+    session = _Session()
+    # No proxy and no netrc: either could replace the address or the token.
+    session.trust_env = False
+    return session
+
+
 class _Exporter:
     """Bounded queues and the one thread that empties them."""
 
     def __init__(self, endpoint: str, token: str) -> None:
         # Imported here so that nothing loads while export is off.
-        import requests
         from opentelemetry.logs import LogRecord, SeverityNumber
         from opentelemetry.context import Context
         from opentelemetry.exporter.otlp.proto.http import Compression
@@ -128,6 +167,8 @@ class _Exporter:
         sdk_logger.setLevel(logging.CRITICAL + 1)
         sdk_logger.propagate = False
         sdk_logger.addHandler(logging.NullHandler())
+        for name in _NOISY_LOGGERS:
+            logging.getLogger(name).addFilter(_not_from_sender)
 
         self._spans = collections.deque(maxlen=QUEUE_LIMIT)
         self._logs = collections.deque(maxlen=QUEUE_LIMIT)
@@ -143,9 +184,7 @@ class _Exporter:
         # Built directly: ``Resource.create`` would add what the environment says.
         self._resource = Resource({"service.name": "crank", "service.version": git_sha()})
 
-        session = requests.Session()
-        # No proxy and no netrc: either could replace the address or the token.
-        session.trust_env = False
+        session = _session()
         credentials = base64.b64encode(f"{TOKEN_NAME}:{token}".encode()).decode()
 
         def options(path, stream):
@@ -200,15 +239,21 @@ class _Exporter:
 
         self._paused_until = 0.0
         self._failing = False
+        self._warning_lock = threading.Lock()
+        # The signals whose last batch failed, and which one goes first.
+        self._broken: set[str] = set()
+        self._logs_first = False
+        self._sending_since: float | None = None
         self._stopping = threading.Event()
         self._thread = threading.Thread(
-            target=self._run, name="crank-telemetry", daemon=True
+            target=self._run, name=_THREAD_NAME, daemon=True
         )
         self._thread.start()
 
     def add_span(
         self, name: str, attributes: Mapping[str, Any], start_ns: int, end_ns: int, error: bool
     ) -> None:
+        self._check_stuck()
         # An empty context makes this a root span, whatever the caller sent.
         span = self._tracer.start_span(
             name,
@@ -224,6 +269,7 @@ class _Exporter:
     def add_log(self, stream: str, attributes: Mapping[str, Any]) -> None:
         if stream not in LOG_STREAMS:
             return
+        self._check_stuck()
         attributes = _clean_attributes(attributes)
         level = attributes.get("level") if attributes.get("record_type") == "log" else None
         if attributes.get("record_type") == "error":
@@ -254,24 +300,47 @@ class _Exporter:
         """Send what is queued now, unless export is paused."""
         if time.monotonic() < self._paused_until:
             return
+        sent: set[str] = set()
         try:
-            for exporter, batch in self._batches():
-                if exporter.export(batch).name != "SUCCESS":
+            for signal, exporter, batch in self._batches():
+                self._sending_since = time.monotonic()
+                result = exporter.export(batch).name
+                self._sending_since = None
+                if result != "SUCCESS":
+                    self._broken -= sent
+                    self._broken.add(signal)
+                    # So that the signal that failed cannot starve the other.
+                    self._logs_first = signal == "traces"
                     self._failed()
                     return
-                if self._failing:
-                    self._failing = False
-                    _warn("telemetry export has recovered")
+                sent.add(signal)
         except Exception:  # noqa: BLE001 - the sender must outlive any one batch
+            self._sending_since = None
             self._failed()
+            return
+        self._broken -= sent
+        # Only now: one signal can succeed while the other still fails.
+        if sent and not self._broken and self._failing:
+            self._failing = False
+            _warn("telemetry export has recovered")
 
     def _batches(self):
-        """Yield ``(exporter, records)``, taking each batch only when it is next."""
+        """Yield ``(signal, exporter, records)``, taking each batch only when next."""
+        signals = [self._span_batches, self._log_batches]
+        if self._logs_first:
+            signals.reverse()
+        for batches in signals:
+            yield from batches()
+
+    def _span_batches(self):
         remaining = len(self._spans)
         while remaining > 0:
             size = min(remaining, BATCH_LIMIT)
             remaining -= size
-            yield self._span_exporter, [self._spans.popleft() for _ in range(size)]
+            batch = [self._spans.popleft() for _ in range(size)]
+            yield "traces", self._span_exporter, batch
+
+    def _log_batches(self):
         remaining = len(self._logs)
         while remaining > 0:
             size = min(remaining, BATCH_LIMIT)
@@ -281,22 +350,39 @@ class _Exporter:
                 stream, record = self._logs.popleft()
                 streams[stream].append(record)
             for stream, records in streams.items():
-                yield self._log_exporters[stream], records
+                yield "logs", self._log_exporters[stream], records
+
+    def _check_stuck(self) -> None:
+        # An answer whose headers trickle in restarts the socket timeout for
+        # ever, so the sender cannot report this itself.
+        since = self._sending_since
+        if since is not None and time.monotonic() - since > STUCK_SECONDS:
+            self._warn_failing()
 
     def _failed(self) -> None:
         self._paused_until = time.monotonic() + PAUSE_SECONDS
-        if not self._failing:
+        self._warn_failing()
+
+    def _warn_failing(
+        self,
+        message: str = (
+            "telemetry export is failing; records are dropped or held in a bounded queue"
+        ),
+    ) -> None:
+        with self._warning_lock:
+            if self._failing:
+                return
             self._failing = True
-            _warn(
-                "telemetry export is failing; records are dropped or held in a bounded queue"
-            )
+        # Outside the lock: a log handler may queue a record of its own.
+        _warn(message)
 
     def stop(self) -> None:
         self._stopping.set()
         self._thread.join(FLUSH_SECONDS)
-        if self._thread.is_alive() and not self._failing:
-            self._failing = True
-            _warn("telemetry export is failing; the last records were not sent in time")
+        if self._thread.is_alive():
+            self._warn_failing(
+                "telemetry export is failing; the last records were not sent in time"
+            )
 
 
 def active() -> bool:
@@ -327,7 +413,7 @@ def stop() -> None:
         return
     try:
         if _handler is not None:
-            for name in (None, "users"):
+            for name in _HANDLED_LOGGERS:
                 logging.getLogger(name).removeHandler(_handler)
             _handler = None
             from django.core.signals import got_request_exception
@@ -368,13 +454,25 @@ def record_error(error: BaseException, route: str | None = None, method: str | N
     if _exporter is None:
         return
     try:
-        from crank.services import monitoring
-
-        monitoring.record_error(error, route=route, method=method)
+        try:
+            from crank.services import monitoring
+        except Exception:  # noqa: BLE001 - Django itself failed to start
+            _record_startup_error(error)
+        else:
+            monitoring.record_error(error, route=route, method=method)
         # So that the log record made for the same exception is not sent too.
         error._crank_reported = True
     except Exception:  # noqa: BLE001 - telemetry never breaks its caller
         return
+
+
+def _record_startup_error(error: BaseException) -> None:
+    """Name the type of an error raised before ``monitoring`` can be imported."""
+    kind = type(error)
+    name = kind.__qualname__
+    if kind.__module__ != "builtins":
+        name = f"{kind.__module__}.{name}"
+    emit("crank_app", {"record_type": "error", "exception_type": name})
 
 
 def heartbeat() -> None:
@@ -399,6 +497,15 @@ class _LogHandler(logging.Handler):
             if logging.lastResort is not None and not self._handled_elsewhere(record):
                 logging.lastResort.handle(record)
             if record.name == logger.name or record.name.startswith("opentelemetry"):
+                return
+            # Anything else logged while sending would cause the next send.
+            if record.threadName == _THREAD_NAME:
+                return
+            # runserver's access log repeats what django.request reports.
+            if record.name == "django.server":
+                return
+            # Every unknown path is a warning here, and scanners try thousands.
+            if record.name == "django.request" and record.levelno < logging.ERROR:
                 return
             if getattr(record, "_crank_sent", False):
                 return
@@ -459,7 +566,7 @@ def install() -> None:
         if _handler is None:
             _handler = _LogHandler(level=logging.WARNING)
         # A handler that is already attached is not added twice.
-        for name in (None, "users"):
+        for name in _HANDLED_LOGGERS:
             logging.getLogger(name).addHandler(_handler)
         got_request_exception.connect(_request_exception, dispatch_uid=__name__)
     except Exception as error:  # noqa: BLE001 - crank runs without error records
