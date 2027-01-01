@@ -1173,10 +1173,15 @@ test.describe('company view (issue #486b)', () => {
 
     // Round 2, G2: every text run in the view, with every disclosure open, has
     // no more lines than words; the evidence text keeps room beside its link.
-    const measureText = (page: Page) => page.evaluate(() => {
+    const measureText = async (page: Page) => {
+        // React renders after a click, not during it: open the panels first and wait until they are drawn.
+        // An opened toggle leaves this locator, so take the first until there is none.
+        const closed = view(page).locator('.evidence-history-toggle[aria-expanded="false"]');
+        for (let left = await closed.count(); left > 0; left--) await closed.first().click();
+        await expect(view(page).locator('.evidence-history[hidden]')).toHaveCount(0);
+        return page.evaluate(() => {
         const root = document.querySelector('[data-testid="company-view"]')!;
         root.querySelectorAll('details').forEach((node) => { node.open = true; });
-        root.querySelectorAll<HTMLButtonElement>('.evidence-history-toggle[aria-expanded="false"]').forEach((node) => node.click());
         const box = root.getBoundingClientRect();
         const rootStyle = getComputedStyle(root);
         const viewWidth = root.clientWidth - parseFloat(rootStyle.paddingLeft) - parseFloat(rootStyle.paddingRight);
@@ -1235,7 +1240,8 @@ test.describe('company view (issue #486b)', () => {
             }),
             overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         };
-    });
+        });
+    };
 
     // CI's Chromium has no web font for the page and falls back to a wider one: check that font here too.
     const WIDE_FONT_CSS = "body, button, input, textarea, select { font-family: 'DejaVu Sans', sans-serif !important; }";

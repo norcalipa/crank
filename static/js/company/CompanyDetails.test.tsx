@@ -1109,17 +1109,30 @@ describe('CompanyDetails: the lower half (issue #619b)', () => {
     test.each([
         ['https://www.example.test/', 'www.example.test', false],
         ['https://acme-manufacturing.wd5.myworkdayjobs.example/careers', 'acme-manufacturing.wd5.myworkdayjobs.example/careers', true],
-    ])('the website %s, whole for a keyboard user when it is long', async (url, address, long) => {
+    ])('the website %s, marked when it is long', async (url, address, long) => {
         mockFetch([['/api/organizations/1/scores/', reply([])]]);
         render(<CompanyDetails organization={company(1, {url})} isAuthenticated={false} onAsk={() => {}}
                                onSuggestCorrection={() => {}}/>);
-        const detail = screen.getByTestId('company-detail-url');
-        const link = within(detail).getByRole('link');
+        const link = within(screen.getByTestId('company-detail-url')).getByRole('link');
         expect(link).toHaveAccessibleName(address);
         expect(link.classList.contains('company-view-url--long')).toBe(long);
-        // A second copy under the link, out of the accessibility tree; a short address has none.
-        expect(detail.querySelector('.company-view-url-full[aria-hidden="true"]')?.textContent ?? null)
-            .toBe(long ? address : null);
+        await act(async () => {});
+    });
+
+    test.each([
+        ['a short address that is cut', 'www.example.test', 101, true],
+        ['a long address that fits', 'acme-manufacturing.wd5.myworkdayjobs.example/careers', 100, false],
+    ])('keyboard focus copies %s only if cut', async (_kind, address, scrollWidth, cut) => {
+        mockFetch([['/api/organizations/1/scores/', reply([])]]);
+        render(<CompanyDetails organization={company(1, {url: `https://${address}`})} isAuthenticated={false}
+                               onAsk={() => {}} onSuggestCorrection={() => {}}/>);
+        const detail = screen.getByTestId('company-detail-url');
+        const link = within(detail).getByRole('link');
+        Object.defineProperties(link, {scrollWidth: {value: scrollWidth}, clientWidth: {value: 100}});
+        const copy = () => detail.querySelector('.company-view-url-full[aria-hidden="true"]')?.textContent ?? null;
+        expect(copy()).toBeNull();
+        fireEvent.focus(link);
+        expect(copy()).toBe(cut ? address : null);
         await act(async () => {});
     });
 

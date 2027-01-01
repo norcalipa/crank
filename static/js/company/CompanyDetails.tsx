@@ -200,18 +200,23 @@ const observedHost = (host?: string | null): React.ReactNode => {
     return host.split('.').some(part => part.length > 40) ? <span className="evidence-long-part">{parts}</span> : parts;
 };
 
-// A website address past this length can be cut by the one line it has.
+// A website address past this length is set smaller on touch and narrow screens, and takes what is left of the
+// details line beside the facts. An address of any length can be cut with a mouse.
 const LONG_ADDRESS = 32;
 
-const websiteLink = (url: string, href: string): React.ReactNode => {
+const WebsiteLink: React.FC<{url: string; href: string}> = ({url, href}) => {
     const address = url.replace(/^https:\/\//i, '').replace(/\/$/, '');
-    const long = address.length > LONG_ADDRESS;
+    // Measured as focus arrives: only a link that is really cut gets the copy.
+    const [cut, setCut] = React.useState(false);
     return (
         <>
-            <a href={href} className={long ? 'company-view-url--long' : undefined} title={url} target="_blank"
-               rel="noopener noreferrer">{address}</a>
+            <a href={href} className={address.length > LONG_ADDRESS ? 'company-view-url--long' : undefined}
+               title={url} target="_blank" rel="noopener noreferrer"
+               onFocus={(event) => setCut(event.currentTarget.scrollWidth > event.currentTarget.clientWidth)}>
+                {address}
+            </a>
             {/* The whole address under the cut one, for a keyboard user; the link's own name already has it. */}
-            {long && <span className="company-view-url-full" aria-hidden="true">{address}</span>}
+            {cut && <span className="company-view-url-full" aria-hidden="true">{address}</span>}
         </>
     );
 };
@@ -491,7 +496,7 @@ const CompanyDetails: React.FC<CompanyDetailsProps> = ({
                         {rtoPolicy && detail('rto_policy', fieldKeyLabel('rto_policy'), 'fa-building', rtoPolicy,
                             profileFieldBadges('rto_policy', rtoPolicy))}
                         {organization.url && detail('url', 'Website', 'fa-link',
-                            website ? websiteLink(organization.url, website) : organization.url)}
+                            website ? <WebsiteLink url={organization.url} href={website}/> : organization.url)}
                     </ul>
                     <div className="company-view-chips" data-testid="company-view-chips">
                         {chipsEvidence ? <CompanyChips evidence={chipsEvidence}/> : provenanceLoading && (

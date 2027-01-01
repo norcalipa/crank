@@ -292,6 +292,11 @@ describe('company view (issue #486)', () => {
         expect(section).not.toMatch(/z-index/);
     });
 
+    it('places the website copy against the details row, so the score card is not drawn over it', () => {
+        expect(section).toMatch(/\.company-view-details \{ position: relative; \}/);
+        expect(section).not.toMatch(/\.company-view-detail--url \{ position: relative; \}/);
+    });
+
     it('is an in-flow card: nothing fixed, sticky or internally scrolling', () => {
         for (const selector of ['.company-view', '.company-view-header', '.company-view .card-body']) {
             const declarations = rule(selector);

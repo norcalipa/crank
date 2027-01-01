@@ -6338,8 +6338,9 @@ span.priority-chip-button { cursor: default; }
     white-space: nowrap;
 }
 
-/* Keyboard focus shows the whole of a long address over what follows, so nothing moves. */
-.company-view-detail--url { position: relative; }
+/* Keyboard focus shows the whole of a cut address over what follows, so nothing moves. It is placed against the
+   details row, not the website's own item, which the score card would be drawn over. */
+.company-view-details { position: relative; }
 
 .company-view-url-full { display: none; }
 
@@ -6541,7 +6542,7 @@ span.priority-chip-button { cursor: default; }
 @container company-view (min-width: 31.01rem) and (max-width: 42.99rem) {
     .company-view .company-view-details {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, max-content));
+        grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
     }
 
     /* The website has its own row and no say in the two columns' widths. */
@@ -6551,6 +6552,8 @@ span.priority-chip-button { cursor: default; }
 /* Beside the facts the website takes what is left of the line. */
 @container company-view (min-width: 43rem) {
     .company-view .company-view-detail--url { flex: 1 1 8rem; }
+    /* An ordinary address is never broken or cut to fit: its item takes a line of its own instead. */
+    .company-view .company-view-detail--url:not(:has(.company-view-url--long)) { flex-basis: auto; }
 }
 
 /* Beside a docked assistant there is still room for the score at the side, in a

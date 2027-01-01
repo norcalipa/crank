@@ -505,3 +505,73 @@ test('at a phone width a long web address is whole, in the height of one line', 
     expect(found.item).toBeLessThanOrEqual(29);
     expect(found.height).toBeGreaterThanOrEqual(27);
 });
+
+// An ordinary website address (20 to 24 characters) is whole at 1080px, a 10.2-inch iPad held sideways.
+const ORDINARY_ADDRESS = 'www.mammoth-commerce.com';
+
+async function openWithWebsite(page: Page, org: Record<string, unknown>, evidence: 'loads' | 'fails'): Promise<void> {
+    await page.route('**/api/**', (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (/\/api\/organizations\/\d+\/$/.test(path)) {
+            return route.fulfill(json({id: 1, name: 'Acme Robotics', funding_round: 'X', rto_policy: 'H',
+                url: `https://${ORDINARY_ADDRESS}`, accelerated_vesting: false, avg_scores: [], ...org}));
+        }
+        if (path.endsWith('/provenance/') && evidence === 'loads') {
+            // Both facts conflicting: the two longest badges.
+            return route.fulfill(json({
+                organization_id: 1, latest_observation: null, unverified_fields: [], pending_review: [],
+                review_by_field: {funding_round: 'conflicted', rto_policy: 'conflicted'}, displayed_values: {},
+                fields: ['funding_round', 'rto_policy'].map((key) => fact(key, {review: 'conflicted'})),
+                summary: {verified: 2, stale: 0, unknown: 0, total: 2, fact_coverage: 2, last_verified_at: null,
+                    pending_review: 0},
+            }));
+        }
+        return route.fulfill({status: path.endsWith('/provenance/') ? 500 : 404, body: ''});
+    });
+    await page.route(`**${FIXTURE}*`, async (route) => {
+        const response = await route.fetch();
+        const html = (await response.text()).replace(/"(url|funding_round|rto_policy)":\s*"[^"]*",?/g, '');
+        await route.fulfill({response, body: html});
+    });
+    await page.goto(FIXTURE);
+    await page.locator('.organization-row:visible').first().click();
+    await expect(page.getByTestId('company-detail-url').getByRole('link')).toHaveText(ORDINARY_ADDRESS);
+}
+
+/** Neither cut nor broken onto a second line. */
+async function expectWholeAddress(page: Page): Promise<void> {
+    const found = await page.getByTestId('company-detail-url').getByRole('link').evaluate((link) => {
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        return {cut: link.scrollWidth - link.clientWidth,
+            lines: new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size};
+    });
+    expect(found).toEqual({cut: 0, lines: 1});
+}
+
+for (const touch of [false, true]) {
+    test.describe(touch ? 'on touch' : 'with a mouse', () => {
+        test.use({hasTouch: touch});
+        test(`an ordinary web address beside two long badges is whole at 1080px${touch ? ' on touch' : ''}`, async ({page}) => {
+            await page.setViewportSize({width: 1080, height: 810});
+            await openWithWebsite(page, {}, 'loads');
+            await expect(page.getByTestId('company-view').locator('.company-view-details .evidence-badge')).toHaveCount(2);
+            await expectWholeAddress(page);
+        });
+    });
+}
+
+test('an ordinary web address is whole when the evidence request fails', async ({page}) => {
+    // A view of 31 to 43rem: funding round and office policy share a row above the website.
+    await page.setViewportSize({width: 900, height: 800});
+    await openWithWebsite(page, {}, 'fails');
+    await expectWholeAddress(page);
+});
+
+test('an ordinary web address is whole with no funding round or office policy', async ({page}) => {
+    await page.setViewportSize({width: 900, height: 800});
+    await openWithWebsite(page, {funding_round: '', rto_policy: ''}, 'loads');
+    await expect(page.getByTestId('company-detail-funding_round')).toHaveCount(0);
+    await expect(page.getByTestId('company-detail-rto_policy')).toHaveCount(0);
+    await expectWholeAddress(page);
+});
