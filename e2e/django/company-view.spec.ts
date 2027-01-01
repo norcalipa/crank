@@ -1175,7 +1175,7 @@ test.describe('company view (issue #486b)', () => {
     // no more lines than words; the evidence text keeps room beside its link.
     const measureText = async (page: Page) => {
         // React renders after a click, not during it: open the panels first and wait until they are drawn.
-        // One script for all the clicks: a Playwright click apiece costs this tier most of a minute.
+        // One script for all the clicks: a Playwright click apiece adds seconds to a tier near its time limit.
         await view(page).locator('.evidence-history-toggle[aria-expanded="false"]')
             .evaluateAll((toggles) => toggles.forEach((node) => (node as HTMLButtonElement).click()));
         await expect(view(page).locator('.evidence-history[hidden]')).toHaveCount(0);
