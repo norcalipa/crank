@@ -345,8 +345,13 @@ class _Exporter:
             self._failed()
             return
         self._broken -= sent
+        # A broken signal may have nothing more to send for a long time, so a
+        # quiet spell ends the failure too. One that is broken and seldom used
+        # is then reported again at its next failure.
+        quiet = time.monotonic() - self._paused_until > HEARTBEAT_SECONDS
         # Only now: one signal can succeed while the other still fails.
-        if sent and not self._broken and self._failing:
+        if sent and self._failing and (quiet or not self._broken):
+            self._broken.clear()
             self._failing = False
             _warn("telemetry export has recovered")
 

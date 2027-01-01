@@ -1033,6 +1033,55 @@ class HostileAnswerTests(_FastExport, SimpleTestCase):
             telemetry.stop()
         self.assertEqual(len(logs.records), 1)
 
+    def test_an_outage_ends_without_another_record_for_every_signal(self):
+        def heartbeat_and_span():
+            self.heartbeat()
+            telemetry.record_span("GET /", {}, 1, 2)
+
+        def all_tried():
+            heartbeat_and_span()
+            streams = {h["stream-name"] for _, h, _ in list(self.server.requests)}
+            return streams == {telemetry.TRACE_STREAM, *telemetry.LOG_STREAMS}
+
+        def recovered():
+            heartbeat_and_span()
+            return not exporter._failing
+
+        self.server.status = 500
+        with mock.patch.object(telemetry, "HEARTBEAT_SECONDS", 0.5):
+            with self.assertLogs("crank.telemetry", "WARNING") as logs:
+                exporter = self.start()
+                telemetry.emit("crank_operation", {"event_name": "x"})
+                _wait_for(lambda: exporter._failing)
+                _wait_for(all_tried)
+                self.server.status = 200
+                # No ``crank_operation`` record is written again.
+                _wait_for(recovered)
+                self.server.status = 500
+                self.heartbeat()
+                _wait_for(lambda: exporter._failing)
+                telemetry.stop()
+        messages = [r.getMessage() for r in logs.records]
+        self.assertEqual(len(messages), 3, messages)
+        self.assertTrue(messages[0].startswith(FAILING))
+        self.assertEqual(messages[1], RECOVERED)
+        self.assertTrue(messages[2].startswith(FAILING))
+
+    def test_a_stream_that_keeps_failing_is_not_reported_as_recovered(self):
+        self.server.statuses = {"crank_operation": 500}
+        with mock.patch.object(telemetry, "HEARTBEAT_SECONDS", 1.0):
+            with self.assertLogs("crank.telemetry", "WARNING") as logs:
+                exporter = self.start()
+                # Well past the quiet spell that would end an outage.
+                until = time.monotonic() + 2.5
+                while time.monotonic() < until:
+                    telemetry.emit("crank_operation", {"event_name": "x"})
+                    self.heartbeat()
+                    time.sleep(0.02)
+                self.assertTrue(exporter._failing)
+                telemetry.stop()
+        self.assertEqual(len(logs.records), 1, logs.output)
+
     def test_a_signal_that_works_again_before_another_fails_has_recovered(self):
         with mock.patch.object(telemetry, "INTERVAL_SECONDS", 60.0):
             with mock.patch.object(telemetry, "PAUSE_SECONDS", 0.0):
