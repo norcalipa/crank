@@ -70,7 +70,8 @@ function provenanceStub(kind: 'populated' | 'stale' | 'pending' | 'long') {
     });
     const base = {
         organization_id: 1, organization_modified: iso(1), organization_created: iso(400), latest_observation: null,
-        evidence_schema: 2, unverified_fields: [], pending_review: [] as unknown[],
+        evidence_schema: 2, pending_review: [] as unknown[],
+        unverified_fields: ['company_domain', 'company_name', 'funding_round', 'locations', 'public_status'],
         displayed_values: {rto_policy: 'Hybrid', accelerated_vesting: 'No'},
         summary: {verified: 2, stale: 0, unknown: 5, total: 7, fact_coverage: 2, last_verified_at: iso(2), pending_review: 0},
     };
@@ -503,26 +504,27 @@ test.describe('label/value rows follow the view\'s width (#486b, fixture tier)',
                 const main = document.querySelector('main#main-content') as HTMLElement;
                 main.style.cssText += `;width:${width}px;max-width:${width}px;flex:0 0 ${width}px`;
             }, containerWidth);
-            await view(page).locator('details').evaluateAll((nodes) => nodes.forEach((node) => { (node as HTMLDetailsElement).open = true; }));
+            for (const toggle of await view(page).locator('.evidence-history-toggle').all()) await toggle.click();
+            await expect(view(page).locator('.evidence-history[hidden]')).toHaveCount(0);
             const result = await page.evaluate(() => {
                 const root = document.querySelector('[data-testid="company-view"]') as HTMLElement;
                 const box = root.getBoundingClientRect();
                 const problems: string[] = [];
                 let rows = 0;
-                root.querySelectorAll('.row').forEach((row) => {
-                    const label = row.querySelector(':scope > .text-end');
-                    const value = label?.nextElementSibling;
-                    if (!label || !value) return;
+                // Every label is a term above its value (issue #619b).
+                root.querySelectorAll('.company-view-evidence dt').forEach((label) => {
+                    const value = label.nextElementSibling;
+                    if (!value || !label.getClientRects().length) return;
                     rows += 1;
                     const l = label.getBoundingClientRect();
                     const v = value.getBoundingClientRect();
-                    const stacked = v.top >= l.bottom - 0.5 && Math.abs(v.left - l.left) < 2;
                     const text = (label.textContent ?? '').trim();
-                    if (stacked ? l.bottom > v.top + 0.5 : l.right > v.left + 0.5) problems.push(`${text} overlaps its value`);
+                    if (l.bottom > v.top + 0.5) problems.push(`${text} overlaps its value`);
+                    if (Math.abs(v.left - l.left) > 0.5) problems.push(`${text} is not above its value`);
                     if (label.scrollWidth > label.clientWidth + 0.5) problems.push(`${text} is clipped`);
-                    row.querySelectorAll('*').forEach((node) => {
+                    [label, value, ...value.querySelectorAll('*')].forEach((node) => {
                         const r = node.getBoundingClientRect();
-                        if (r.width > 0 && (r.right > box.right + 0.5 || r.left < box.left - 0.5)) problems.push(`${text}: a box leaves the view`);
+                        if (r.width > 1 && (r.right > box.right + 0.5 || r.left < box.left - 0.5)) problems.push(`${text}: a box leaves the view`);
                     });
                 });
                 return {rows, problems, viewWidth: Math.round(box.width)};
@@ -531,13 +533,6 @@ test.describe('label/value rows follow the view\'s width (#486b, fixture tier)',
             // The record and evidence rows; the profile facts sit in the header and cells (issue #619a).
             expect(result.rows).toBeGreaterThan(4);
             expect(result.problems).toEqual([]);
-            if (containerWidth <= 448) {
-                // 28rem or less: every row is stacked, as on a phone.
-                const sideBySide = await view(page).locator('.row > .text-end').evaluateAll((labels) => labels
-                    .filter((label) => label.nextElementSibling
-                        && label.nextElementSibling.getBoundingClientRect().top < label.getBoundingClientRect().bottom - 0.5).length);
-                expect(sideBySide).toBe(0);
-            }
         });
     }
 });
@@ -557,11 +552,12 @@ test.describe('evidence text beside its correction link follows the view\'s widt
             const main = document.querySelector('main#main-content') as HTMLElement;
             main.style.cssText += ';width:496px;max-width:496px;flex:0 0 496px';
         });
-        await view(page).locator('details').evaluateAll((nodes) => nodes.forEach((node) => { (node as HTMLDetailsElement).open = true; }));
+        for (const toggle of await view(page).locator('.evidence-history-toggle').all()) await toggle.click();
+        await expect(view(page).locator('.evidence-history[hidden]')).toHaveCount(0);
         const result = await page.evaluate(() => {
             const root = document.querySelector('[data-testid="company-view"]') as HTMLElement;
             const block = root.querySelector('[data-testid="provenance-section"]') as HTMLElement;
-            const rows = [...block.querySelectorAll('.evidence-row-value')];
+            const rows = [...block.querySelectorAll('.evidence-fact-row')];
             const broken: string[] = [];
             const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
             for (let node = walker.nextNode(); node; node = walker.nextNode()) {

@@ -94,6 +94,9 @@ export interface JobsSectionProps {
     name: string;
     isAuthenticated: boolean;
     signInUrl: string | null;
+    // The read finished. The view uses it to keep a jump heading on screen when
+    // the content above it changed height.
+    onSettled?: () => void;
 }
 
 /**
@@ -102,13 +105,17 @@ export interface JobsSectionProps {
  * answer from "No open roles listed". The heading takes focus from "View jobs".
  */
 const JobsSection = React.forwardRef<HTMLHeadingElement, JobsSectionProps>(({
-    organizationId, name, isAuthenticated, signInUrl,
+    organizationId, name, isAuthenticated, signInUrl, onSettled,
 }, headingRef) => {
     const {state, retry} = useOwnCompanyRead<CompanyJobs>('jobs', organizationId, isAuthenticated, isCompanyJobs);
     const sectionRef = React.useRef<HTMLElement>(null);
     useHoldReaderBelow(sectionRef, state);
     const target = name.length > 40 ? 'this company' : name;
     const titleId = 'company-jobs-title';
+
+    React.useLayoutEffect(() => {
+        if (state.kind !== 'loading') onSettled?.();
+    }, [state, onSettled]);
 
     let body: React.ReactNode;
     if (!isAuthenticated || state.kind === 'signed-out') {

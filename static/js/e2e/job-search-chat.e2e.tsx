@@ -366,7 +366,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     currentAlgorithmId={Number(orgConfig?.getAttribute('data-current-algorithm-id')) || null}
                     algorithmUrlTemplate={orgConfig?.getAttribute('data-algorithm-url-template') || undefined}
                     canSuggestCompany={false}
-                    isAuthenticated={true}
+                    // Signed in unless a spec says otherwise, so a signed-out reader can be measured too.
+                    isAuthenticated={orgContainer.dataset.authenticated !== 'false'}
                 />,
             );
         } catch (error) {

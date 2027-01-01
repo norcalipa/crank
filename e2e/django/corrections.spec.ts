@@ -18,24 +18,26 @@ async function openDetails(page: import('@playwright/test').Page) {
 
 const VIEWPORTS = [
     {width: 1280, height: 800, field: 'rto_policy', current: /Remote-first[\s\S]*last verified/, saved: /Remote-first/},
-    {width: 375, height: 700, field: 'public_status', current: /No verified value on record/, saved: /No verified value on record/},
+    {width: 375, height: 700, field: 'public_status', general: true, current: /No verified value on record/, saved: /No verified value on record/},
 ];
 
-for (const {field, current, saved, ...viewport} of VIEWPORTS) {
+// A verified fact has its own control; the facts without evidence share the one under the section (#619b).
+for (const {field, general, current, saved, ...viewport} of VIEWPORTS) {
     test.describe(`correction form at ${viewport.width}px`, () => {
         test.use({viewport});
 
-        test('a per-field button opens the form with the verified current value, and a draft survives a server validation error', async ({page}) => {
+        test('a fact\'s correction control opens the form with its current value, and a draft survives a server validation error', async ({page}) => {
             await login(page);
             const details = await openDetails(page);
 
-            const opener = details.getByTestId(`suggest-correction-field-${field}`);
+            const opener = details.getByTestId(general ? 'suggest-correction-link' : `suggest-correction-field-${field}`);
             await opener.scrollIntoViewIfNeeded();
             await opener.click();
 
             const form = page.getByRole('dialog', {name: new RegExp(`Suggest a correction ${COMPANY}`)});
             await expect(form).toBeVisible();
             await expect(details).toBeVisible(); // 486b: the view stays under the form
+            if (general) await form.getByTestId('correction-field').selectOption(field);
             await expect(form.getByTestId('correction-field')).toHaveValue(field);
             await expect(form.getByTestId('correction-current-value')).toHaveText(current);
             await expect(form.getByTestId('correction-close')).toBeFocused();
@@ -250,7 +252,7 @@ test.describe('opened from the assistant sheet at 375px', () => {
 test('a failed submit moves focus to the alert; the real rate limit carries Retry-After, disables Submit and keeps the draft', async ({page}) => {
     await login(page);
     const details = await openDetails(page);
-    await details.getByTestId('suggest-correction-field-accelerated_vesting').click();
+    await details.getByTestId('suggest-correction-field-locations').click();
     const form = page.getByRole('dialog', {name: /Suggest a correction/});
     await form.getByRole('textbox', {name: 'Suggested value'}).fill('Series C');
     await form.getByRole('textbox', {name: 'Evidence link'}).fill('https://example.com/funding');

@@ -32,6 +32,22 @@ describe('JobsSection (issue #486, AC 17)', () => {
     });
     afterEach(cleanup);
 
+    test('the settle callback waits for the read: nothing re-scrolls while it loads', async () => {
+        let resolve: (value: unknown) => void = () => {};
+        global.fetch = jest.fn().mockReturnValue(new Promise(r => {
+            resolve = r;
+        }));
+        const onSettled = jest.fn();
+        renderJobs({onSettled});
+        expect(screen.getByTestId('jobs-loading')).toBeInTheDocument();
+        expect(onSettled).not.toHaveBeenCalled();
+        await act(async () => {
+            resolve(answer(jobs()));
+        });
+        await screen.findByTestId('job-row-1');
+        expect(onSettled).toHaveBeenCalledTimes(1);
+    });
+
     test('signed out: the sign-in prompt and no request', () => {
         renderJobs({isAuthenticated: false});
         expect(screen.getByTestId('jobs-sign-in')).toHaveTextContent('Sign in to see open jobs at Acme.');

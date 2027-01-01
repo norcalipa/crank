@@ -79,8 +79,8 @@ describe('CompanyView evidence status (#473)', () => {
         expect(await screen.findByTestId('coverage-summary')).toBeInTheDocument();
         expect(screen.getByTestId('rating-coverage')).toHaveTextContent('Rated on 1 of 2 dimensions');
         expect(screen.queryByTestId('coverage-rating')).toBeNull();
-        expect(screen.getByTestId('last-updated').closest('.row')).toHaveTextContent('Record last edited');
-        expect(screen.getByText('Editing the record does not re-verify facts.')).toBeInTheDocument();
+        expect(screen.getByTestId('last-updated').closest('.evidence-record > div')).toHaveTextContent('Record last edited');
+        expect(screen.getByTestId('last-updated-note')).toHaveTextContent('Editing the record does not re-verify facts.');
         expect(screen.getByTestId('field-stale-rto_policy')).toBeInTheDocument();
         expect(screen.getByTestId('field-review-rto_policy')).toHaveTextContent('Conflicting observation');
         const link = screen.getByTestId('field-source-link-rto_policy');
@@ -89,7 +89,7 @@ describe('CompanyView evidence status (#473)', () => {
         const pending = screen.getByTestId('pending-review-rto_policy');
         expect(pending).toHaveTextContent('Observed, not verified');
         expect(pending.querySelector('.evidence-badge-verified')).toBeNull();
-        expect(screen.getByTestId('field-unverified-funding_round')).toHaveTextContent('No accepted evidence');
+        expect(screen.getByTestId('field-unverified-funding_round')).toHaveTextContent('Funding Round');
         expect(screen.getByTestId('suggest-correction-field-rto_policy')).toBeInTheDocument();
     });
 
@@ -361,13 +361,13 @@ describe('CompanyView evidence status (#473)', () => {
         })));
         open();
         const row = await screen.findByTestId('field-evidence-rto_policy');
-        const history = row.querySelector('.evidence-timestamps') as HTMLElement;
+        const history = row.querySelector('.evidence-history') as HTMLElement;
         expect(history).toHaveTextContent('Last checkedNever');
         expect(history).toHaveTextContent('Last successful fetchNever');
         expect(history).toHaveTextContent('Last changedNever');
         expect(history).toHaveTextContent('Last verifiedNever');
         expect(history).not.toHaveTextContent('Unknown');
-        expect(row).toHaveTextContent('Last verified never');
+        expect(row).toHaveTextContent('Never verified');
     });
 
     test('rating coverage stays in the score card while evidence loads and after it fails', async () => {

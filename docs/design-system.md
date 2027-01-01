@@ -70,21 +70,71 @@ they move above the name only when the name does not fit beside them.
 | --- | --- | --- |
 | Header | `.company-view-header` | Tile (`.organization-tile.company-view-tile`, decorative), heading, then `.company-view-controls` (Back to results, or Back to job matches, and the Assistant slot, one item that wraps as one). Up to 36rem of view width, and on phones, the controls are first by CSS `order`; the heading stays first in the DOM because it takes focus. On phones Back is only as wide as its text. A name longer than `ACTION_NAME_MAX` is a 1.25rem heading below 46rem of view width; a long joined name may break before an inner capital |
 | Back to results | `.company-view-back` | The same style as the Assistant entry. Every outline button in the view has the same `#64748b` edge |
-| Details row | `.company-view-details` | Funding round, office policy, website: a decorative icon, a hidden label, the value and, for the first two, an evidence badge as tall as a chip. An item without a value is not rendered. Stacks up to 29.5rem of view width; from there to 43rem it is a two-column grid, so a badge arriving does not change how many items share a line |
+| Details row | `.company-view-details` | Funding round, office policy, website: a decorative icon, a hidden label, the value and, for the first two, an evidence badge as tall as a chip. An item without a value is not rendered. With a mouse the website is one line: a long address is cut with an ellipsis, its title holds the whole of it, and keyboard focus on a cut link, whatever its length, shows it whole under the details row, over what follows (`.company-view-url-full`). Beside the facts an address of up to 32 characters takes a line of its own rather than be cut. On touch screens and below a 768px window it is whole: an address over 32 characters is set at 12px on 14px lines, so two lines are as tall as one and nothing under them moves; a third line does move it. Stacks up to 31rem of view width; from there to 43rem it is a two-column grid with the website on its own row, so a badge arriving does not change how many items share a line |
 | Chips | `.company-view-chips` > `.crank-chips--wrap` | `EvidenceChips wrap`: all chips, wrapping, never "+N"; then "Checked <date>". No vesting chip (vesting has its own cell). While the record loads, the list row's own chips are shown |
 | Score card | `.popup-details-scores` | "Company score", "Rank N", `4.85 / 5`, the rankings bar, the preset, "Rated on N of M dimensions", per-dimension averages. Unranked: "Not ranked in this list", no figure and no bar |
 | Fact cells | `.company-view-cells` | A `dl`: 12px/600 label above the value. Accelerated vesting, gives ratings and, for a non-profit only, type |
 | Source notes | `.company-view-source-notes` | Under the fact cells, so they move neither the score card nor the actions: "RTO Policy: source says “…”" where the sourced value differs from the shown one, or "Source covers US only" where the words match but the source is partial. "Field evidence" in "(see Field evidence)" is a link-style button that scrolls to and focuses the evidence heading; its target is 44px tall without making the note taller |
 | Signed out | `company-sign-in-cta` | One button, "Sign in to see your fit and open jobs". Fit, open jobs, their jump buttons and "suggest a value" are not rendered, and neither private endpoint is requested |
-| Loading | `CompanyDetailsSkeleton`, `.company-view-bone` | Shaped like details, chips and score card, with the list row's chips and one bar per rated dimension, so the card and the main button stay put (within 4px for the tested companies at 1440 and 1280). At narrower widths they can still move: with a very long web address (up to 56px), when the company is opened by a link with no list row (up to 52px), and for a conflicting fact, whose badge is wider than its placeholder, by 28–32px: in some cases at 1024, at 834, with the assistant docked at 1440 and 1280, and at 360 and 320 (none at 375 to 430, or at 1440 and 1280 with the assistant closed). `.company-view-badge-placeholder` reserves 5.9rem while evidence loads, so a shorter badge lets what follows it move left |
+| Loading | `CompanyDetailsSkeleton`, `.company-view-bone` | Shaped like details, chips and score card, with the list row's chips and one bar per rated dimension, so the card and the main button stay put (within 4px for the tested companies at 1440 and 1280). At narrower widths they can still move when an unranked company is opened by a link (up to 52px), and when a company has no website, funding round or office policy (up to 60px). `.company-view-badge-placeholder` reserves 5.9rem while evidence loads, so a shorter badge lets what follows it move left |
 
 A fact has one badge. A conflicting observation takes the place of "Verified",
-"Stale" or "Profile data" there, with the field's name for screen readers, so it
+"Stale" or "Profile data" there, as the short word "Conflicting" (screen readers
+get the field's name and "Conflicting observation"), so it
 stays visible when the capped pending list leaves it out. Above "Data Freshness &
 Sources" a pending suggestion is not badged on its fact: the "Pending review"
 chip says it once.
 A source note may repeat a shown value only when the source says the same words
 but does not certify the profile value.
+
+## Company view lower half (issue #619b)
+
+Below the header and actions come Fit, Open jobs (`.popup-details-sections`)
+and "Data Freshness & Sources". From 43rem of view width the head of Fit
+(`.company-fit-head`: heading, figures, legend) stands beside the score card;
+its groups (`.company-fit-groups`, two columns from 46rem) and Open jobs take
+the whole width under both. This needs CSS subgrid: before Chrome 117 and
+Safari 16, Fit and Open jobs take the whole width under the score card.
+
+Every label in the evidence section is a 12px/600 `dt` above its value, in the
+secondary colour; nothing is right-aligned.
+
+| Piece | Class | Notes |
+| --- | --- | --- |
+| Record facts | `dl.evidence-record` | Fact coverage (a zero count is left out), record last edited, added to catalog, observed source (with "Last observed" and whether it was accepted as evidence). From 46rem of view width one row of cells; below, as many 9.5rem columns as fit, the observed source on its own line. The crawler's extraction version and status words are not shown |
+| Verified or stale fact | `.evidence-fact-row` | Label and value with badge, and a scope only when it limits the fact; the source link; "Verified <date>"; "Check history"; "Suggest a correction" when signed in. From 46rem of view width signed out, and from 53rem signed in, one row, the rows of `.evidence-table` sharing its columns (without subgrid each row sizes its own). From 25rem up to there the correction link ends the value's line and what backs the value is the line below; Tab reaches that link after "Check history". Below 25rem, stacked |
+| Check history | `button.evidence-history-toggle` and `dl.evidence-history` | A disclosure (`aria-expanded`, `aria-controls`). Its panel holds observed, covers (company-wide facts), re-check window, last checked, last successful fetch, last changed and last verified, and opens under the whole row, so nothing beside the button moves |
+| Facts without evidence | `.evidence-unknown-row` | One row, "Not yet verified", naming each fact. When signed in, one "Suggest a value" button stands beside it (under it below 25rem), outside the row. The names are 14px and none is split. Beside the row the button narrows it, so in views under 56rem signed in the names can take one line more than signed out. No badge: the label says it |
+| Pending review | `.evidence-pending-item` | The observed words first, then date, source and "Not yet reviewed". Text only, so no 44px lines |
+| Your pending suggestions | `.evidence-row` | The same label-above-value rows |
+| Loading | `.evidence-skeleton` | From 46rem of view width each row is one line, like a loaded row |
+
+A web address breaks after a dot before it breaks inside a word
+(`BreakableHost`), an observed source of up to 24 characters is not broken at
+all, and one with a part over 40 characters may break inside it rather than run
+past the view. No date is broken. The source link's accessible name is the whole
+address. The row's source link,
+"Check history" and the correction link all take the 3px amber focus ring.
+
+Density budgets (`e2e/company-view-evidence.spec.ts`, in this host's font and a
+wider fallback one, with every fact unknown,
+verified, stale, conflicting, pending, country-scoped and with a long source
+address):
+
+| Surface, at 1440 and 1280 unless stated | Budget |
+| --- | --- |
+| A verified fact | one row, at most **84px** (60px for a one-word value and one badge), also with a conflict on "Series G or Later" at 1280 |
+| All the unknown facts together | one row, at most **84px**, as tall signed in as out (assistant closed; docked beside the view, the signed-in row can reach about 108px) |
+| A pending row with a sentence, at 1440 | at most **72px** |
+| The section, seven verified facts | at most **770px** (about 1560px before) |
+| The section, two verified facts and five unknown | at most **620px** |
+| The section, no evidence | at most **400px** |
+| A verified fact at 375px | at most **190px** |
+| Links and buttons in the section | at least **44px** when hit-tested, at every width |
+
+A long value, a long source address or a limit on what the fact covers adds
+lines, so such a row can be taller than these; nothing is cut and nothing runs
+sideways.
 
 ## Shared row and chip components
 

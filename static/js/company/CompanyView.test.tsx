@@ -84,6 +84,7 @@ describe('CompanyView', () => {
                             last_successful_fetch_at: null, last_changed_at: null,
                             last_verified_at: '2025-01-10T12:00:00Z', stale: false,
                         }],
+                        unverified_fields: ['funding_round'],
                     }),
                 });
             }
@@ -296,8 +297,9 @@ describe('CompanyView', () => {
         expect(screen.getByTestId('added-to-catalog')).toBeInTheDocument();
         expect(screen.getByTestId('observation-details')).toBeInTheDocument();
         expect(within(screen.getByTestId('observation-details')).getByText('example.com')).toBeInTheDocument();
-        expect(screen.getByText('v1.2.3')).toBeInTheDocument();
-        expect(screen.getByText('auto_applied')).toBeInTheDocument();
+        // The crawler's version and status words are not for readers (issue #619b).
+        expect(screen.queryByText('v1.2.3')).not.toBeInTheDocument();
+        expect(screen.queryByText('auto_applied')).not.toBeInTheDocument();
     });
 
     test('shows loading state for provenance', async () => {
@@ -456,7 +458,9 @@ describe('CompanyView', () => {
 
         const unverified = screen.getByTestId('field-unverified-funding_round');
         expect(unverified).toHaveTextContent('Funding Round');
-        expect(unverified).toHaveTextContent('No accepted evidence');
+        // Every fact without evidence is named in one row (issue #619b).
+        expect(unverified.closest('dd')).toContainElement(screen.getByTestId('field-unverified-public_status'));
+        expect(unverified.closest('.evidence-row')).toHaveTextContent('Not yet verified');
         expect(screen.getByTestId('field-unverified-public_status')).toBeInTheDocument();
     });
 
@@ -538,9 +542,8 @@ describe('CompanyView', () => {
         );
 
         await waitFor(() => {
-            expect(screen.getByTestId('correction-action')).toBeInTheDocument();
+            expect(screen.getByTestId('suggest-correction-link')).toBeInTheDocument();
         });
-        expect(screen.getByTestId('suggest-correction-link')).toBeInTheDocument();
     });
 
     test('the correction trigger reports company_details to the container and the view stays', async () => {
@@ -579,7 +582,8 @@ describe('CompanyView', () => {
         await waitFor(() => {
             expect(screen.getByTestId('provenance-section')).toBeInTheDocument();
         });
-        expect(screen.queryByTestId('correction-action')).toBeNull();
+        expect(screen.queryByTestId('suggest-correction-link')).toBeNull();
+        expect(screen.queryByTestId('suggest-correction-field-rto_policy')).toBeNull();
     });
 
     test('handles provenance fetch error gracefully', async () => {
@@ -866,13 +870,11 @@ describe('CompanyView', () => {
             const evidenceButton = await screen.findByTestId('suggest-correction-field-rto_policy');
             expect(evidenceButton).toHaveAccessibleName('Suggest a correction to RTO Policy');
             expect(evidenceButton).not.toHaveAttribute('aria-label');
-            expect(screen.getByRole('button', {name: 'Choose a field to correct'})).toHaveAttribute('data-testid', 'suggest-correction-link');
+            // One general control stands for the facts without evidence (issue #619b).
+            expect(screen.getByRole('button', {name: 'Suggest a value'})).toHaveAttribute('data-testid', 'suggest-correction-link');
             expect(screen.getByTestId('field-evidence')).toHaveTextContent('Field evidence');
             expect(screen.getByTestId('field-evidence-rto_policy')).toContainElement(evidenceButton);
-            expect(screen.getByTestId('field-unverified-funding_round'))
-                .toContainElement(screen.getByTestId('suggest-correction-field-funding_round'));
-            expect(screen.getByTestId('suggest-correction-field-funding_round'))
-                .toHaveAccessibleName('Suggest a value for Funding Round');
+            expect(screen.queryByTestId('suggest-correction-field-funding_round')).toBeNull();
             expect(screen.getByRole('heading', {level: 3, name: 'Data Freshness & Sources'})).toHaveClass('h5');
             expect(getCachedProvenance(1)).toBeDefined();
 
@@ -906,7 +908,7 @@ describe('CompanyView', () => {
             expect(list).toHaveTextContent('Pending review');
             expect(list).not.toHaveTextContent('Austin');
             expect(list).toHaveTextContent('unknown_key');
-            expect(list).toHaveTextContent('RTO Policy:');
+            expect(within(list).getByText('RTO Policy').tagName).toBe('DT');
             expect(list).not.toHaveTextContent('RTO policy');
             expect(list.querySelector('.evidence-badge-pending')).not.toBeNull();
             expect(list).not.toHaveTextContent(/verified/i);
