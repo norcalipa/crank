@@ -26,7 +26,7 @@ spec:
       template:
         metadata:
           labels:
-            app.kubernetes.io/name: crank
+            app.kubernetes.io/name: crank-agent
             app.kubernetes.io/instance: crank
             app.kubernetes.io/component: job-pipeline
         spec:

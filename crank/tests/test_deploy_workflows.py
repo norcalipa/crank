@@ -248,11 +248,53 @@ def envfrom_problems(documents):
     return problems
 
 
+def _selectors(documents):
+    """``(name, namespace, labels)`` of every Service and Deployment selector."""
+    selectors = []
+    for document in documents:
+        kind = document.get("kind")
+        if kind not in ("Service", "Deployment"):
+            continue
+        labels = (document.get("spec") or {}).get("selector") or {}
+        if kind == "Deployment":
+            labels = labels.get("matchLabels") or {}
+        if labels:
+            metadata = document["metadata"]
+            selectors.append((f"{kind}/{metadata['name']}", metadata.get("namespace"), labels))
+    return selectors
+
+
+def _pod_labels(document):
+    spec = document["spec"]
+    if document["kind"] == "CronJob":
+        spec = spec["jobTemplate"]["spec"]
+    return (spec["template"].get("metadata") or {}).get("labels") or {}
+
+
+def selector_overlap_problems(documents):
+    """(l) No Job or CronJob pod matches a Service or Deployment selector (#622).
+
+    A matching pod becomes a ready endpoint of the Service although it serves no
+    HTTP, and the autoscaler counts it as one of the Deployment's pods.
+    """
+    selectors = _selectors(documents)
+    return [
+        f"{document['kind']}/{document['metadata']['name']} matches {selector}"
+        for document in documents
+        if document.get("kind") in ("Job", "CronJob")
+        for selector, namespace, labels in selectors
+        if document["metadata"].get("namespace") == namespace
+        and labels.items() <= _pod_labels(document).items()
+    ]
+
+
 def _manifest_documents():
     documents = []
-    for folder in ("k8s", "deploy"):
-        for path in sorted((REPO_ROOT / folder).glob("*.y*ml")):
-            documents += [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d]
+    for folder in ("k8s", "deploy", "ops"):
+        for path in sorted((REPO_ROOT / folder).rglob("*.y*ml")):
+            loaded = yaml.safe_load_all(path.read_text(encoding="utf-8"))
+            # ops/ also holds YAML that is not a manifest and has no kind.
+            documents += [d for d in loaded if isinstance(d, dict) and "kind" in d]
     return documents
 
 
@@ -345,6 +387,7 @@ class DeployWorkflowLintTests(SimpleTestCase):
         self.assertEqual(hostalias_problems(_manifest_documents()), [])
         self.assertEqual(network_drift_problems(_manifest_documents()), [])
         self.assertEqual(retired_address_problems(_manifest_texts()), [])
+        self.assertEqual(selector_overlap_problems(_manifest_documents()), [])
 
     def test_the_deploy_cronjobs_are_found(self):
         self.assertEqual(
@@ -583,3 +626,64 @@ class DeployWorkflowLintTests(SimpleTestCase):
             with self.subTest(address=address):
                 self.assertNotEqual(mutated, texts)
                 self.assertEqual(retired_address_problems(mutated), [f"{name}: {address}"])
+
+    # (l)
+    def test_the_selectors_and_job_manifests_are_found(self):
+        documents = _manifest_documents()
+        web = {"app.kubernetes.io/name": "crank", "app.kubernetes.io/instance": "crank"}
+        selectors = _selectors(documents)
+        self.assertIn(("Service/crank", "crank", web), selectors)
+        self.assertIn(("Deployment/crank", "crank", web), selectors)
+        self.assertEqual(
+            sorted(d["metadata"]["name"] for d in documents if d.get("kind") in ("Job", "CronJob")),
+            [
+                "crank-agent-noop",
+                "crank-crawl-organizations",
+                "crank-gather-scores",
+                "crank-healthcheck",
+                "crank-job-pipeline",
+                "crank-match-recompute",
+                "crank-migrate-${GITHUB_SHA}",
+            ],
+        )
+        # The web pods must stay behind both, or the Service has no endpoints.
+        (deployment,) = [
+            d for d in documents
+            if d.get("kind") == "Deployment" and d["metadata"]["name"] == "crank"
+        ]
+        self.assertLessEqual(web.items(), _pod_labels(deployment).items())
+
+    def test_a_job_pod_with_the_web_labels_is_flagged(self):
+        jobs = [d for d in _manifest_documents() if d.get("kind") in ("Job", "CronJob")]
+        for job in jobs:
+            name = f"{job['kind']}/{job['metadata']['name']}"
+            documents = _manifest_documents()
+            (document,) = [
+                d for d in documents
+                if d.get("kind") == job["kind"] and d["metadata"]["name"] == job["metadata"]["name"]
+            ]
+            _pod_labels(document)["app.kubernetes.io/name"] = "crank"
+            with self.subTest(job=name):
+                self.assertEqual(
+                    selector_overlap_problems(documents),
+                    [f"{name} matches Deployment/crank", f"{name} matches Service/crank"],
+                )
+
+    def test_only_selectors_in_the_same_namespace_count(self):
+        job = {
+            "kind": "Job",
+            "metadata": {"name": "j", "namespace": "a"},
+            "spec": {"template": {"metadata": {"labels": {"app": "x", "extra": "y"}}}},
+        }
+        service = {
+            "kind": "Service",
+            "metadata": {"name": "s", "namespace": "a"},
+            "spec": {"selector": {"app": "x"}},
+        }
+        self.assertEqual(selector_overlap_problems([job, service]), ["Job/j matches Service/s"])
+        elsewhere = dict(service, metadata={"name": "s", "namespace": "b"})
+        self.assertEqual(selector_overlap_problems([job, elsewhere]), [])
+        headless = dict(service, spec={})
+        self.assertEqual(selector_overlap_problems([job, headless]), [])
+        unlabelled = dict(job, spec={"template": {}})
+        self.assertEqual(selector_overlap_problems([unlabelled, service]), [])
