@@ -4,6 +4,7 @@
 // tier imports this file too.
 import {expect, Page, test} from '@playwright/test';
 import {CONFIRM_ARM_DELAY_MS} from '../../static/js/chat/confirmArmDelay';
+import {DJANGO_BASE_URL} from './server-env';
 
 /** E2E account created by `manage.py seed_e2e` (throwaway, dev-only). */
 export const E2E_USERNAME = 'e2e_user';
@@ -16,7 +17,7 @@ export const E2E_PASSWORD = 'e2e-throwaway-password';
  * with a 4x device scale factor, and manually created contexts do not inherit
  * the config's `use.baseURL`.
  */
-export const DJANGO_BASE_URL = 'http://local.crank.fyi:4174';
+export {DJANGO_BASE_URL};
 
 /**
  * Skip rule for the fixture tier: the fixture-tier config (playwright.config.ts)

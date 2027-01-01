@@ -9,14 +9,15 @@
 // real Django dev server so specs exercise real pages, real sessions, and
 // real persisted state.
 //
-// The browser is pointed at http://local.crank.fyi:4174 (resolved to
+// The browser is pointed at http://local.crank.fyi:4174 (CRANK_E2E_PORT moves
+// the port; the name is resolved to
 // 127.0.0.1 via --host-resolver-rules) because the dev settings pin the
 // CSRF/session cookies to the .crank.fyi domain; a subdomain of the real
 // cookie domain keeps the browser accepting those cookies without any
 // settings changes or /etc/hosts edits.
 import {defineConfig, devices} from '@playwright/test';
 
-import {DJANGO_STORED_PORT, djangoServerEnv} from './e2e/django/server-env';
+import {DJANGO_BASE_URL, DJANGO_PORT, DJANGO_STORED_PORT, djangoServerEnv} from './e2e/django/server-env';
 
 // Marks this tier for the specs: the fixture-tier config scans all of ./e2e,
 // so the Django specs skip with a named reason when it collects them.
@@ -36,7 +37,7 @@ export default defineConfig({
     retries: process.env.CI ? 2 : 0,
     reporter: process.env.CI ? [['list'], ['html', {open: 'never'}]] : 'list',
     use: {
-        baseURL: 'http://local.crank.fyi:4174',
+        baseURL: DJANGO_BASE_URL,
         trace: 'on-first-retry',
     },
     webServer: [{
@@ -44,9 +45,9 @@ export default defineConfig({
             'npx webpack',
             'python3 manage.py migrate --noinput',
             'python3 manage.py seed_e2e',
-            'python3 manage.py runserver 127.0.0.1:4174 --noreload',
+            `python3 manage.py runserver 127.0.0.1:${DJANGO_PORT} --noreload`,
         ].join(' && '),
-        url: 'http://127.0.0.1:4174/',
+        url: `http://127.0.0.1:${DJANGO_PORT}/`,
         reuseExistingServer: !process.env.CI && !providerFailure,
         timeout: 300_000,
         env: {

@@ -41,9 +41,16 @@ on:
   workflow_dispatch:
 
 jobs:
-  django-e2e:
+  # The tier runs as two parallel shards (issue #641), each with its own Redis
+  # and database. The `django-e2e` job below is the one check that gates on them.
+  django-e2e-shard:
+    name: django-e2e shard ${{ matrix.shard }}/2
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
 
     services:
       redis:
@@ -89,19 +96,23 @@ jobs:
         run: npx webpack
 
       - name: Run Django-backed suite (normal pass)
-        run: npx playwright test --config=playwright.django.config.ts --project=chromium --grep-invert '@outage'
+        run: npx playwright test --config=playwright.django.config.ts --project=chromium --grep-invert '@outage' --shard=${{ matrix.shard }}/2
 
+      # The outage pass and the captures run once, on shard 1 (the shorter one).
       - name: Run provider-outage pass
+        if: matrix.shard == 1
         run: npx playwright test --config=playwright.django.config.ts --project=chromium --grep '@outage'
         env:
           CRANK_E2E_PROVIDER_FAILURE: '1'
           PW_E2E_PROVIDER_FAILURE: '1'
 
+      # --reporter=list: an HTML report from this pass would overwrite the one
+      # a failed test pass left in playwright-report/.
       - name: Sanitized evidence captures
-        if: always()
+        if: always() && matrix.shard == 1
         run: |
           mkdir -p e2e/artifacts/captures
-          npx playwright test --config=playwright.django.config.ts --project=chromium e2e/django/captures.spec.ts || true
+          npx playwright test --config=playwright.django.config.ts --project=chromium --reporter=list e2e/django/captures.spec.ts || true
         env:
           PW_CAPTURE_DIR: ${{ github.workspace }}/e2e/artifacts/captures
 
@@ -109,14 +120,29 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: playwright-report/
           retention-days: 14
 
       - name: Upload sanitized captures
-        if: always()
+        if: always() && matrix.shard == 1
         uses: actions/upload-artifact@v4
         with:
           name: django-e2e-captures
           path: e2e/artifacts/captures/
           retention-days: 14
+
+  # Keeps the check name `django-e2e`. always() makes it report even when a
+  # shard did not succeed: a skipped required check would not block a merge.
+  django-e2e:
+    needs: django-e2e-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every shard to have passed
+        env:
+          SHARDS_RESULT: ${{ needs.django-e2e-shard.result }}
+        run: |
+          echo "shards: $SHARDS_RESULT"
+          test "$SHARDS_RESULT" = "success"
