@@ -646,7 +646,7 @@ describe('holding the reader\u2019s row and one message (visual review, round 1)
         expect(scrollBy).toHaveBeenCalledTimes(1);
     });
 
-    test('a failed Refresh results press does not hold a stale scroll position for a later poll (#624)', async () => {
+    test('a failed header refresh does not hold a stale scroll position for a later poll (#624)', async () => {
         const server = await withNotice();
         const scrollBy = mockRows();
         const origFetch = global.fetch as jest.Mock;
@@ -654,13 +654,45 @@ describe('holding the reader\u2019s row and one message (visual review, round 1)
         origFetch.mockImplementation((url: string) => (url.includes('/api/job-matches/ranked/')
             ? Promise.resolve(json({}, 503))
             : impl(url)));
-        await press();
+        await act(async () => {
+            fireEvent.click(screen.getByTestId('job-match-refresh'));
+        });
+        await advance(0);
         expect(await screen.findByTestId('refresh-failed-notice')).toBeInTheDocument();
         scrollBy.mockClear();
+
+        const rows = (Element.prototype.getBoundingClientRect as jest.Mock).getMockImplementation()!;
+        jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            const rect = rows.call(this);
+            return {...rect, top: rect.top - 150, bottom: rect.bottom - 150} as DOMRect;
+        });
 
         server.generation = 3;
         await advance(POLL);
         expect(scrollBy).not.toHaveBeenCalled();
+    });
+
+    test('Refresh results keeps the shown list with a refresh-failed notice when the retry ranked read fails (#624)', async () => {
+        const server = await withNotice();
+        // First read straddles a publish (status disagrees with ranked); second ranked read fails with 503.
+        server.statusGeneration = (n) => (n === 2 ? 99 : undefined);
+        let rankedCalls = 0;
+        const origFetch = global.fetch as jest.Mock;
+        const impl = origFetch.getMockImplementation()!;
+        origFetch.mockImplementation((url: string) => {
+            if (url.includes('/api/job-matches/ranked/')) {
+                rankedCalls += 1;
+                if (rankedCalls === 2) {
+                    return Promise.resolve(json({}, 503));
+                }
+            }
+            return impl(url);
+        });
+        await press();
+        expect(rankedCalls).toBe(2);
+        expect(screen.getByTestId('refresh-failed-notice')).toBeInTheDocument();
+        expect(screen.getByTestId('ranked-job-1')).toBeInTheDocument();
+        expect(screen.queryByTestId('job-match-error')).toBeNull();
     });
 
     test('a background poll whose ranked read fails keeps no_matches instead of showing the error card (#624)', async () => {

@@ -666,6 +666,7 @@ describe('JobMatchPanel', () => {
                 }
                 return Promise.resolve(jsonResponse(matchPayload(0, [])));
             });
+            setPrioritiesRevision(4);
             render(<JobMatchPanel/>);
             expect(await screen.findByTestId(`empty-state-${state}`)).toBeInTheDocument();
 
@@ -711,15 +712,64 @@ describe('JobMatchPanel', () => {
             expect(screen.queryByText(/ready to review/i)).toBeNull();
             expect(screen.getByTestId('refresh-failed-notice')).not.toHaveTextContent('This count is from');
 
-            // Moving back to ok with a failed ranked read should NOT resurrect the old count.
+            // Moving back to ok with an empty list and a failed matches page should NOT resurrect the old count.
             (global.fetch as jest.Mock).mockImplementation((url: string) => {
-                if (url.includes('/ranked/')) return Promise.resolve(jsonResponse({}, 503));
+                if (url.includes('/ranked/')) return Promise.resolve(jsonResponse(rankedPayload([], [])));
                 if (url.includes('/status/')) return Promise.resolve(jsonResponse(statusPayload('ok', {result_generation: 2})));
-                return Promise.resolve(jsonResponse(matchPayload(0, [])));
+                return Promise.resolve(jsonResponse({}, 503));
             });
             fireEvent.click(screen.getByTestId('job-match-refresh'));
-            expect(await screen.findByTestId('job-match-error')).toBeInTheDocument();
-            expect(screen.getByTestId('read-announcement')).toBeEmptyDOMElement();
+            expect(await screen.findByTestId('empty-state-ok')).toBeInTheDocument();
+            expect(screen.queryByText(/ready to review/i)).toBeNull();
+        });
+
+        test('an older failing ranked read arriving after a newer read does not clear the newer view (#624)', async () => {
+            let phase: 'initial' | 'stale_slow' | 'newer' = 'initial';
+            let resolveStale!: () => void;
+            const staleGate = new Promise<void>((resolve) => { resolveStale = resolve; });
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (phase === 'stale_slow') {
+                    if (url.includes('/ranked/')) {
+                        return staleGate.then(() => jsonResponse({}, 503));
+                    }
+                    if (url.includes('/status/')) {
+                        return staleGate.then(() => jsonResponse(statusPayload('ok', {result_generation: 2})));
+                    }
+                    return staleGate.then(() => jsonResponse(matchPayload(0, [])));
+                }
+                if (url.includes('/ranked/')) return Promise.resolve(jsonResponse(rankedPayload([], [])));
+                if (url.includes('/status/')) {
+                    return Promise.resolve(jsonResponse(statusPayload(
+                        phase === 'newer' ? 'no_preferences' : 'crawl_running',
+                        {actions: []},
+                    )));
+                }
+                return Promise.resolve(jsonResponse(matchPayload(0, [])));
+            });
+            render(<JobMatchPanel/>);
+            expect(await screen.findByTestId('empty-state-crawl_running')).toBeInTheDocument();
+
+            // Start an older read that ignores abort and will later fail with status=ok.
+            phase = 'stale_slow';
+            fireEvent.click(screen.getByTestId('job-match-refresh'));
+
+            // Start and finish a newer read before the older one resolves.
+            phase = 'newer';
+            act(() => {
+                setPrioritiesRevision((getWorkspaceSnapshot().prioritiesRevision ?? 0) + 1);
+            });
+            expect(await screen.findByTestId('empty-state-no_preferences')).toBeInTheDocument();
+
+            // Let the older failing read land; it must not clear the newer view.
+            await act(async () => {
+                resolveStale();
+                await Promise.resolve();
+                await Promise.resolve();
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(screen.getByTestId('empty-state-no_preferences')).toBeInTheDocument();
+            expect(screen.queryByTestId('job-match-error')).toBeNull();
         });
 
         test('a failed ranked read between prerequisite statuses moves focus to the heading when Refresh leaves (#624)', async () => {
