@@ -169,7 +169,7 @@ class HardFilterTests(TestCase):
             2,
         )
         remote_org = org(rto_policy="R")
-        result = rank_listing(listing(organization=remote_org), criteria)
+        result = rank_listing(listing(organization=remote_org, is_remote=False), criteria)
         assert not result.excluded
 
     def test_hybrid_default_is_unverified_and_excluded(self):
@@ -191,7 +191,7 @@ class HardFilterTests(TestCase):
         )
         hybrid_org = org(rto_policy="H")
         evidence = {"rto_policy": evidence_row("H")}
-        result = rank_listing(listing(organization=hybrid_org), criteria, evidence=evidence)
+        result = rank_listing(listing(organization=hybrid_org, is_remote=False), criteria, evidence=evidence)
         assert not result.excluded
 
     def test_hybrid_excluded_when_max_below_3(self):

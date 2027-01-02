@@ -56,6 +56,24 @@ PLACE_CASES = [
     ("US", "Come join us in Berlin", False),
     ("US", "Contact us, or tell Us about Berlin", False),
     ("US", "JOIN our US office", True),
+    ("US", "Work for us", False),
+    ("US", "Talk to us about Berlin", False),
+    ("US", "join  us", False),
+    ("US", "join\u200b us", False),
+    ("US", "join_us", False),
+    ("US", "Join us-remote team", True),
+    # After a word that takes no pronoun, "us" is the country.
+    ("US", "Anywhere in the us", True),
+    ("US", "Remote us", True),
+    ("US", "Austin TX us", True),
+    ("Remote us", "Remote us", True),
+    ("Anywhere in the us", "Anywhere in the us", True),
+    ("Austin TX us", "Austin, TX, US", True),
+    # "_" separates words, in the listing and in the saved value.
+    ("US", "US_Remote", True),
+    ("US", "Remote_US", True),
+    ("US_Remote", "US Remote", True),
+    ("U.S.A.", "United States", True),
     # Other places whose names hold "United States" or "US".
     ("US", "United States Minor Outlying Islands", False),
     ("United States", "United States Minor Outlying Islands", False),
@@ -106,6 +124,31 @@ def test_several_saved_places_report_the_first_in_alphabetical_order():
     outcomes = evaluate_requirements(listing(location_text="Toronto, Canada or US"), criteria)
     assert [o.observed for o in outcomes] == ["canada", "canada"]
     assert places_in(None, ["us"]) == []
+    assert places_in("US", []) == [] == places_in("US", ["", "..."])
+
+
+@pytest.mark.parametrize("saved,place,name", [
+    # A US spelling is reported as "us", never as "u s".
+    ("U.S.", "Remote (US)", "us"),
+    ("U.S.A.", "U.S.A.", "us"),
+    ("United States of America", "Remote (US)", "us"),
+    ("United States", "Boston, United States", "us"),
+    ("Boston, U.S.", "Boston, United States", "boston US"),
+    ("New York, USA", "New York, United States", "new york US"),
+    ("U.S. Virgin Islands", "U.S. Virgin Islands", "US virgin islands"),
+    ("Boston", "Boston, US", "boston"),
+    ("America", "United States of America", "america"),
+])
+def test_the_name_a_matched_place_is_reported_as(saved, place, name):
+    criteria = project_criteria(
+        preferences(work_location={"countries": [saved]}, geography={"regions": [saved]}), 3
+    )
+    outcomes = evaluate_requirements(listing(location_text=place), criteria)
+    assert [o.observed for o in outcomes] == [name, name]
+
+
+def test_two_saved_spellings_of_one_place_are_reported_once():
+    assert places_in("Remote (US)", ["usa", "u s"]) == ["us"]
 
 
 def _work(job, evidence=None, *, days=1, modes=("remote",)):
@@ -167,7 +210,7 @@ def _salary(**values):
 
 
 @pytest.mark.parametrize(
-    "interval", ["PH", "PD", "BW", "PM", "PW", "FB", "SY", "ST", "WC", "per hour", "fortnightly"]
+    "interval", ["PH", "PD", "BW", "PM", "PW", "FB", "SY", "ST", "WC", "per hour", "fortnightly", "per-hour-wage", "/hr"]
 )
 @pytest.mark.parametrize("currency", ["USD", "EUR"])
 def test_pay_for_another_period_is_unknown_never_a_mismatch(interval, currency):
@@ -188,7 +231,7 @@ def test_score_of_pay_for_another_period_is_neutral():
     assert factor.score == pytest.approx(factor.max_score / 2)
 
 
-@pytest.mark.parametrize("interval", ["", "PA", "year", "Per Year", "per annum", "annually"])
+@pytest.mark.parametrize("interval", ["", "PA", "year", "Per Year", "per annum", "annually", "per-year-salary", "yr", "/year", "p.a."])
 def test_yearly_or_unstated_pay_is_compared_as_before(interval):
     assert _salary(compensation_interval=interval)[0] == MATCH
     status, _ = _salary(
@@ -202,6 +245,8 @@ def test_yearly_or_unstated_pay_is_compared_as_before(interval):
     ("weekly", "week"), ("BW", "two_weeks"), ("PM", "month"), ("PW", "piece_work"), ("FB", "fee_basis"),
     ("SY", "school_year"), ("ST", "student_stipend"), ("WC", "without_compensation"),
     ("Fortnight", "fortnight"), ("constructor", "constructor"), ("", ""), (None, ""),
+    ("per-year-salary", "year"), ("YR", "year"), ("/year", "year"), ("/ yr", "year"), ("p.a.", "year"),
+    ("per-hour-wage", "hour"), ("hr", "hour"), ("per hr", "hour"),
 ])
 def test_pay_period_names(raw, name):
     assert pay_period(raw) == name

@@ -187,9 +187,11 @@ Ranker `1.2.0` (issues #645 and #489) changed three readings:
   company `locations` evidence), the region check, the geography score and the
   excluded locations. US, U.S., USA and United States (of America) are one
   place; states and cities are separate, so "US" does not match "Austin, TX".
-  Lower-case "us" straight after a word ("join us") is not the country, and
-  neither are "United States of ..." other than America or the US outlying and
-  Virgin Islands.
+  "us" or "Us" is the pronoun, not the country, only after a word that takes
+  one ("join us", "work for us"); "the us" and "Remote us" are the country.
+  "_" separates words ("Remote_US"). A matched US spelling is reported as "us".
+  "United States of ..." other than America, and the US outlying and Virgin
+  Islands, are other places.
 - A job that says it is remote meets "remote" and counts as 0 office days,
   whatever the company's policy is.
 - Pay stated for a period other than a year is unknown against a yearly

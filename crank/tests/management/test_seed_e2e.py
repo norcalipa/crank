@@ -309,7 +309,7 @@ class SeedE2ECommandTests(TestCase):
         listing.status = JobListing.Status.EXPIRED
         listing.employer_name = "Drifted Employer"
         listing.organization = None
-        listing.is_remote = False
+        listing.is_remote = True
         listing.save()
         JobListing.all_objects.create(
             source=source,

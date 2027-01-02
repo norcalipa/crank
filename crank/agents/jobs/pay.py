@@ -8,11 +8,11 @@ from typing import Any
 YEAR = "year"
 
 # USAJOBS's remuneration rate interval codes (`PA`, `PH`, `BW`, ...) and the
-# plain words other adapters copy.
+# words other adapters copy (`per-year-salary` and `per-hour-wage` are Lever's).
 _PERIODS = {
     "pa": YEAR, "year": YEAR, "yearly": YEAR, "annual": YEAR, "annually": YEAR,
-    "annum": YEAR, "per annum": YEAR,
-    "ph": "hour", "hour": "hour", "hourly": "hour",
+    "annum": YEAR, "per annum": YEAR, "yr": YEAR, "p.a.": YEAR, "per-year-salary": YEAR,
+    "ph": "hour", "hour": "hour", "hourly": "hour", "hr": "hour", "per-hour-wage": "hour",
     "pd": "day", "day": "day", "daily": "day",
     "week": "week", "weekly": "week",
     "bw": "two_weeks", "biweekly": "two_weeks", "bi-weekly": "two_weeks",
@@ -32,7 +32,7 @@ def pay_period(raw: Any) -> str:
     never taken for yearly pay.
     """
     text = " ".join(str(raw or "").split()).casefold()
-    bare = text.removeprefix("per ")
+    bare = text.removeprefix("per ").removeprefix("/").strip()
     return _PERIODS.get(bare) or _PERIODS.get(text) or text
 
 

@@ -69,40 +69,51 @@ def _listings() -> list[tuple[int, str, str | None]]:
     return listings
 
 
+def _reader_groups() -> Counter:
+    """Readers per ``(countries, regions, excluded, country is hard)``; none who saved no place."""
+    groups: Counter = Counter()
+    for preferences, schema_version in UserPreference.objects.values_list("preferences", "schema_version"):
+        criteria = matching.project_criteria(preferences, schema_version)
+        places = (criteria.countries, criteria.regions, criteria.excluded_locations)
+        if any(places):
+            groups[(*places, matching._is_hard(criteria, _COUNTRY_PATH))] += 1
+    return groups
+
+
 class Command(BaseCommand):
     help = "Count the companies and readers whose place result changes with whole-word places (read-only)."
 
     def handle(self, *args, **options):
         companies = _company_places()
         listings = _listings()
+        # Many companies and listings share a text, and many readers the same
+        # saved places: each distinct text is compared once per group of readers.
+        company_places = set(companies.values())
+        listing_places = {place for _, place, _ in listings}
+        country_places = {place for _, _, place in listings if place}
         changed_companies: set[int] = set()
         changed_listings: set[int] = set()
         tally: Counter = Counter()
-        for preferences, schema_version in UserPreference.objects.values_list("preferences", "schema_version"):
-            criteria = matching.project_criteria(preferences, schema_version)
-            countries, regions = criteria.countries, criteria.regions
-            excluded = criteria.excluded_locations
-            if not (countries or regions or excluded):
-                continue
-            tally["readers_with_place_preference"] += 1
+        for (countries, regions, excluded, hard), readers in _reader_groups().items():
+            tally["readers_with_place_preference"] += readers
 
-            company_ids = {
-                org_id for org_id, place in companies.items() if countries and _differs(place, countries)
-            }
+            changed = {place for place in company_places if countries and _differs(place, countries)}
+            company_ids = {org_id for org_id, place in companies.items() if place in changed}
+
+            changed_country = {place for place in country_places if countries and _differs(place, countries)}
+            saved_sets = [saved for saved in (regions, excluded, countries | regions) if saved]
+            changed = {place for place in listing_places if any(_differs(place, saved) for saved in saved_sets)}
             listing_ids = {
                 listing_id
                 for listing_id, place, country_place in listings
-                if (countries and country_place and _differs(country_place, countries))
-                or any(_differs(place, saved) for saved in (regions, excluded, countries | regions) if saved)
+                if place in changed or country_place in changed_country
             }
+
             changed_companies |= company_ids
             changed_listings |= listing_ids
-            tally["readers_with_changed_company_result"] += bool(company_ids)
-            tally["readers_with_different_excluded_company_set"] += bool(
-                company_ids and matching._is_hard(criteria, _COUNTRY_PATH)
-            )
-            tally["readers_with_changed_listing_result"] += bool(listing_ids)
-
+            tally["readers_with_changed_company_result"] += readers if company_ids else 0
+            tally["readers_with_different_excluded_company_set"] += readers if company_ids and hard else 0
+            tally["readers_with_changed_listing_result"] += readers if listing_ids else 0
         out = self.stdout.write
         out("place_reading_report (read-only; nothing written)")
         out(f"companies_with_accepted_locations={len(companies)}")

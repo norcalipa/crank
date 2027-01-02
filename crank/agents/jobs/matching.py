@@ -350,10 +350,18 @@ def _contains_token(haystack: str, term: str) -> bool:
     return re.search(r"\b" + re.escape(term) + r"\b", haystack) is not None
 
 
-# "us" written in lower or title case straight after a word is the pronoun
-# ("join us", "told us"), not the country. "US", "Remote, us" and "us-remote" are
-# the country.
-_PRONOUN_US = re.compile(r"(?<=[^\W\d_] )(?:us|Us)(?![\w-])")
+# "us" in lower or title case is the pronoun ("join us", "work for us") only after
+# a word that takes one: the verbs and prepositions that precede it in English
+# prose. After any other word ("the us", "Remote us", "Austin TX us") it is the
+# country, as are "US", "Remote, us" and "us-remote".
+_PRONOUN_US = re.compile(
+    r"\b((?i:about|allow|allowed|allowing|allows|ask|asked|asks|at|bring|brings|call|choose|chose|contact|"
+    r"email|enable|enabled|enables|enabling|follow|following|for|force|forced|forces|from|gave|get|gets|"
+    r"give|given|gives|giving|help|helped|helping|helps|join|joined|joining|joins|let|lets|like|likes|"
+    r"make|makes|making|meet|notify|reach|require|required|requires|see|send|sending|sends|show|shows|"
+    r"support|supporting|supports|tell|telling|tells|to|told|visit|want|wants|with))"
+    r" (?:us|Us)(?![\w-])"
+)
 # Names that hold "United States" (or "US") but are another place.
 _OTHER_US_NAMES = re.compile(
     r"\bunited states(?= of (?!america\b))"
@@ -369,21 +377,60 @@ def _place_forms(normalized: str) -> tuple[str, str]:
     return written, _US_SPELLINGS.sub("us", written)
 
 
+# Both caches are bounded: ranking reads the same places and saved values
+# over and over.
+@lru_cache(maxsize=8192)
+def _listing_forms(text: str) -> tuple[str, str]:
+    """Both forms of a place text, without the pronoun "us"."""
+    # "_" is a word character to the patterns below, but "Remote_US" is two words.
+    text = _WS.sub(" ", _strip_hidden(text).replace("_", " "))
+    return _place_forms(_normalized(_PRONOUN_US.sub(r"\1 pronoun", text)))
+
+
+def _word_pattern(term: str) -> re.Pattern[str] | None:
+    """What :func:`_contains_token` searches for, compiled."""
+    return re.compile(r"\b" + re.escape(term) + r"\b") if term else None
+
+
+@lru_cache(maxsize=2048)
+def _saved_forms(item: str) -> tuple[re.Pattern[str] | None, re.Pattern[str] | None, str]:
+    """The patterns for one saved place, and the name a match is reported as."""
+    normalized = _normalized(item.replace("_", " "))
+    term, canonical_term = _place_forms(normalized)
+    return _word_pattern(term), _word_pattern(canonical_term), _place_name(item, normalized)
+
+
+def _place_name(item: str, normalized: str) -> str:
+    """How a matched saved place is reported, so that no screen prints "U S".
+
+    A US spelling is "us", which both screens print as "US"; one inside a longer
+    place ("Boston, U.S.") is written "US". Any other place is the saved value.
+    """
+    if _US_SPELLINGS.fullmatch(normalized) or normalized == "us":
+        return "us"
+    if not _US_SPELLINGS.search(normalized):
+        return item
+    return re.sub(r"\bus\b", "US", _US_SPELLINGS.sub("us", normalized))
+
+
 def places_in(place: Any, saved: Iterable[str]) -> list[str]:
     """The saved places that *place* names as whole words, in alphabetical order.
 
     US, U.S., USA and United States (of America) are one place; a US state or
     city is not. The text as written is compared too, so a saved "America" or
-    "States" still matches as it reads.
+    "States" still matches as it reads. A matched US spelling is reported as
+    "us" (see :func:`_place_name`).
     """
-    text = _WS.sub(" ", _strip_hidden("" if place is None else str(place)))
-    written, canonical = _place_forms(_normalized(_PRONOUN_US.sub("pronoun", text)))
+    items = sorted(saved)
+    if not items or place is None:
+        return []
+    written, canonical = _listing_forms(str(place))
     matched = []
-    for item in sorted(saved):
-        term, canonical_term = _place_forms(_normalized(item))
-        if _contains_token(written, term) or _contains_token(canonical, canonical_term):
-            matched.append(item)
-    return matched
+    for item in items:
+        pattern, canonical_pattern, name = _saved_forms(item)
+        if (pattern and pattern.search(written)) or (canonical_pattern and canonical_pattern.search(canonical)):
+            matched.append(name)
+    return list(dict.fromkeys(matched))
 
 
 def _missing_value(config: RankingConfig) -> float:
