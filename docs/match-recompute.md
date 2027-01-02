@@ -181,6 +181,24 @@ changed value and how many readers see a different set of companies. Rolling
 back restores the earlier version, and generations built under the new one
 go stale again.
 
+Ranker `1.2.0` (issues #645 and #489) changed three readings:
+
+- Places are compared by whole words, by the country check (listing places and
+  company `locations` evidence), the region check, the geography score and the
+  excluded locations. US, U.S., USA and United States (of America) are one
+  place; states and cities are separate, so "US" does not match "Austin, TX".
+  Lower-case "us" straight after a word ("join us") is not the country, and
+  neither are "United States of ..." other than America or the US outlying and
+  Virgin Islands.
+- A job that says it is remote meets "remote" and counts as 0 office days,
+  whatever the company's policy is.
+- Pay stated for a period other than a year is unknown against a yearly
+  minimum, never a mismatch. A listing that states no period is read as before.
+
+Its report is `manage.py place_reading_report`. It writes nothing and prints
+counts only: the companies and readers whose place result differs between
+`1.1.0` and `1.2.0`.
+
 The office-policy reader is fail-closed: it reads a number only for the
 anchored templates in `crank/agents/jobs/office_policy.py` and treats every
 other value as unknown, so a hard work-location requirement excludes a company

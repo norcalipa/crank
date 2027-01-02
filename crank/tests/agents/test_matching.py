@@ -408,7 +408,7 @@ def test_evaluate_requirements_match_mismatch_unknown():
     )
     outcomes = evaluate_requirements(
         listing(compensation_min=Decimal(130000), compensation_max=Decimal(150000),
-                organization=org(funding_round="A", rto_policy="O")),
+                organization=org(funding_round="A", rto_policy="O"), is_remote=False),
         criteria,
     )
     by_path = {o.path: o.status for o in outcomes}
@@ -429,7 +429,7 @@ def test_evaluate_requirements_unstated_default_is_unknown():
     )
     # funding_round="P" and rto_policy="H" are the model defaults -> unknown.
     outcomes = evaluate_requirements(
-        listing(organization=org(funding_round="P", rto_policy="H")), criteria,
+        listing(organization=org(funding_round="P", rto_policy="H"), is_remote=False), criteria,
     )
     by_path = {o.path: o.status for o in outcomes}
     assert by_path["compensation.require_public_company"] == "unknown"
@@ -743,7 +743,7 @@ def test_requirement_outcomes_from_office_policy_prose(prefs, text, modes_status
 
     criteria = project_criteria(preferences(work_location=dict(prefs)), 3)
     outcomes = evaluate_requirements(
-        listing(organization=org()), criteria, evidence=_evidence("rto_policy", text),
+        listing(organization=org(), is_remote=False), criteria, evidence=_evidence("rto_policy", text),
     )
     by_path = {o.path: o.status for o in outcomes}
     assert by_path.get("work_location.modes") == modes_status
@@ -757,6 +757,6 @@ def test_not_remote_prose_excludes_a_remote_only_hard_reader_as_unverified():
         preferences(work_location={"modes": ["remote"]}, importance={"work_location.modes": 1.0}), 3,
     )
     outcomes = evaluate_requirements(
-        listing(organization=org()), criteria, evidence=_evidence("rto_policy", "Not remote"),
+        listing(organization=org(), is_remote=False), criteria, evidence=_evidence("rto_policy", "Not remote"),
     )
     assert hard_exclusion_reasons(outcomes, criteria) == [ExclusionReason.REQUIREMENT_UNVERIFIED]

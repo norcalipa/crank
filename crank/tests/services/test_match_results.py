@@ -486,7 +486,7 @@ class IsStaleTests(TestCase):
     def test_generations_stamped_before_the_office_policy_reader_are_stale(self):
         """Ranker 1.1.0 reads office-policy prose by the reviewed corpus (issue #537), so a
         generation stamped 1.0.0 is stale-by-ranker and is recomputed."""
-        self.assertEqual(match_results.DEFAULT_CONFIG.version, "1.1.0")
+        self.assertEqual(match_results.DEFAULT_CONFIG.version, "1.2.0")
         pref = UserPreference.objects.create(user=self.user, revision=0, schema_version=3)
         state = MatchResultState.objects.create(
             user=self.user, current_generation=1, preference_revision=0,
