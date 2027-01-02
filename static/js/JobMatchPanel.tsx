@@ -1441,6 +1441,8 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
     // When the ranked list was last read: null until a ranked read succeeds.
     const [lastLoadedAt, setLastLoadedAt] = React.useState<string | null>(null);
     const listReadRef = React.useRef(false);
+    // Priorities revision when the ranked list was last successfully read (#624).
+    const listReadPrioritiesRevRef = React.useRef<number | null>(null);
     // Bumped whenever a read settles, so focus can be put back (below).
     const [settled, setSettled] = React.useState(0);
     // The session ended under a read (a redirect or a 401): the signed-out card
@@ -1454,10 +1456,15 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
     // the read's outcome (see the effect that moves focus).
     const refocusRef = React.useRef<HTMLElement | null>(null);
 
-    // Drop everything that belongs to the account that was signed in.
-    const clearShownResults = React.useCallback(() => {
+    const emptyStateRef = React.useRef<EmptyStatePayload | null>(null);
+    emptyStateRef.current = emptyState;
+    const matchCountRef = React.useRef(0);
+    matchCountRef.current = matchCount;
+    const rankedMatchesRef = React.useRef<RankedMatchesPayload | null>(null);
+    rankedMatchesRef.current = rankedMatches;
+
+    const resetShownState = React.useCallback(() => {
         hasResultsRef.current = false;
-        refocusRef.current = null;
         shownGenerationRef.current = null;
         setShownGeneration(null);
         setSeenGeneration(null);
@@ -1467,16 +1474,23 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
         setUpdatedBadge('off');
         anchorRef.current = null;
         setRefreshFailed(false);
-        setRefreshRunning(false);
-        setReadNote('');
         setLastLoadedAt(null);
         listReadRef.current = false;
+        listReadPrioritiesRevRef.current = null;
         setEmptyState(null);
         setMatchCount(0);
         setRankedMatches(null);
         setStoredRevision(null);
+    }, [setRefreshFailed]);
+
+    // Drop everything that belongs to the account that was signed in.
+    const clearShownResults = React.useCallback(() => {
+        refocusRef.current = null;
+        setRefreshRunning(false);
+        setReadNote('');
+        resetShownState();
         setPhase('loading');
-    }, [setRefreshFailed, setRefreshRunning]);
+    }, [resetShownState, setRefreshRunning]);
 
     const loadStatus = React.useCallback(async (quietRequested: boolean, mode: LoadMode = 'read') => {
         if (!authed) return;
@@ -1497,6 +1511,14 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             anchorRef.current = captureAnchor();
         }
         setKeptNote(null);
+        const hasShownList = () => {
+            const shown = rankedMatchesRef.current;
+            return !!(shown && (
+                (shown.job_matches && shown.job_matches.length > 0) ||
+                (shown.organization_matches && shown.organization_matches.length > 0)
+            ));
+        };
+        const hasShownCount = () => !hasShownList() && emptyStateRef.current?.state === 'ok' && matchCountRef.current > 0;
         const readAll = async () => {
             const [statusRes, matchRes, rankedRes] = await Promise.all([
                 fetch('/api/job-matches/status/', {signal: request.signal}),
@@ -1509,24 +1531,37 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             if ([statusRes, matchRes, rankedRes].some((res) => sessionExpired(res, signInUrl))) {
                 throw new SessionExpiredError();
             }
-            // A refresh over results that are on screen must not quietly show
-            // less than it did: a failed ranked read is a failed refresh. A
-            // failed matches page alone is tolerated, as the generation
-            // guard (issue #479) expects.
-            if (hasResultsRef.current && !rankedRes.ok) {
-                throw new Error(REFRESH_FAILED_MESSAGE);
-            }
             if (!statusRes.ok) {
                 // Never expose raw implementation details (issue #467 round-2):
                 // an HTTP status code reads as an internal error to a user, so
                 // it is rewritten to actionable copy with a labelled retry.
-                throw new Error(LOAD_FAILED_MESSAGE);
+                throw new Error(hasResultsRef.current ? REFRESH_FAILED_MESSAGE : LOAD_FAILED_MESSAGE);
             }
             const statusData: EmptyStatePayload = await parseJson(statusRes);
             // A failed ranked read says nothing about whether matches exist:
             // never present it as "No matches" or a count-only view (#609).
-            if (!rankedRes.ok && !PREREQUISITE_STATES.has(statusData.state)) {
-                throw new Error(LOAD_FAILED_MESSAGE);
+            // If results (or a verified count/no-matches view) are already on
+            // screen, keep them and apply the fresh status under the notice;
+            // if a prerequisite state was shown and prerequisites are now met,
+            // leave the stale prerequisite text for the error card (#624).
+            if (!rankedRes.ok) {
+                if (mode !== 'read' && hasResultsRef.current) {
+                    throw new Error(REFRESH_FAILED_MESSAGE);
+                }
+                const canKeepOnScreen = hasResultsRef.current
+                    ? (hasShownList()
+                        || (hasShownCount() && (statusData.state === 'ok' || PREREQUISITE_STATES.has(statusData.state)))
+                        || PREREQUISITE_STATES.has(statusData.state)
+                        || (emptyStateRef.current?.state === statusData.state
+                            && listReadRef.current
+                            && listReadPrioritiesRevRef.current === getWorkspaceSnapshot().prioritiesRevision))
+                    : PREREQUISITE_STATES.has(statusData.state);
+                if (!canKeepOnScreen) {
+                    if (request.isLatest()) {
+                        resetShownState();
+                    }
+                    throw new Error(LOAD_FAILED_MESSAGE);
+                }
             }
             let matchData: {count?: number; results?: RankedJobMatch[]} | null = null;
             if (matchRes.ok) {
@@ -1540,6 +1575,22 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
         try {
             let {statusData, matchData, rankedData} = await readAll();
             if (!request.isLatest()) {
+                return;
+            }
+            if (rankedData === null && hasResultsRef.current) {
+                setEmptyState(statusData);
+                setPollSeconds(statusData.poll_after_seconds);
+                if (hasShownCount() && PREREQUISITE_STATES.has(statusData.state)) {
+                    setMatchCount(0);
+                    setStoredRevision(null);
+                }
+                const again = listReadRef.current ? 'refresh' : 'load';
+                setReadNote(refreshFailedRef.current ? `Couldn’t ${again} your job matches again.` : '');
+                setRefreshFailed(true);
+                setRefreshRunning(false);
+                setAutoApplying(false);
+                setSettled((n) => n + 1);
+                setPhase('ready');
                 return;
             }
             const agree = () => readsAgree(
@@ -1630,6 +1681,7 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             if (rankedData !== null) {
                 setLastLoadedAt(new Date().toISOString());
                 listReadRef.current = true;
+                listReadPrioritiesRevRef.current = getWorkspaceSnapshot().prioritiesRevision;
             }
             setRefreshRunning(false);
             // Only a prerequisite state gets here without a ranked answer: the
@@ -1668,9 +1720,10 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
             }
             // Only the panel's own sentences are shown; a dropped connection
             // would otherwise print the browser's wording.
+            setReadNote('');
             setPhase('error');
         }
-    }, [authed, clearShownResults, setRefreshFailed, setRefreshRunning, signInUrl]);
+    }, [authed, clearShownResults, resetShownState, setRefreshFailed, setRefreshRunning, signInUrl]);
     const fetchStatus = React.useCallback(() => loadStatus(false), [loadStatus]);
     // A press on a control that starts a read while a read or a re-check runs
     // sends nothing: it would abort the read in flight. (A priorities change
@@ -1822,7 +1875,7 @@ const JobMatchPanel: React.FC<JobMatchPanelProps> = ({isAuthenticated = true, si
         (event: React.MouseEvent<HTMLElement>) => runRecheck(event.currentTarget, true), [runRecheck]);
     React.useEffect(() => {
         if (!recheckFocus) return;
-        if (!recheckFocus.control.isConnected) {
+        if (!recheckFocus.control.isConnected && document.activeElement === document.body) {
             document.getElementById('job-match-panel-title')!.focus({preventScroll: true});
         }
     }, [recheckFocus]);

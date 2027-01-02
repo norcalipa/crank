@@ -501,6 +501,34 @@ describe('JobMatchPanel evidence qualifiers (issue #473)', () => {
     });
 
     test.each([
+        ['published', 'published'],
+        ['paused', 'disabled'],
+    ])('focus stays in a field typed into when Refresh matches settles as %s and removes its button (#624)', async (_label, statusValue) => {
+        let answer: (response: Response) => void = () => undefined;
+        mockRefresh(changedJob(), settledJob(),
+            () => new Promise<Response>((resolve) => { answer = resolve; }));
+        const field = document.createElement('input');
+        document.body.appendChild(field);
+        render(<JobMatchPanel/>);
+        const button = within(await screen.findByTestId('evidence-changed-notice')).getByRole('button', {name: 'Refresh matches'});
+        button.focus();
+        fireEvent.click(button);
+        await waitFor(() => expect(notice()).toHaveAttribute('data-recheck', 'running'));
+
+        field.focus();
+        await act(async () => { answer(json({status: statusValue})); });
+        if (statusValue === 'published') {
+            await waitFor(() => expect(screen.queryByTestId('evidence-changed-notice')).not.toBeInTheDocument());
+        } else {
+            await waitFor(() => expect(notice()).toHaveAttribute('data-recheck', 'paused'));
+            expect(within(notice()).queryByRole('button')).not.toBeInTheDocument();
+        }
+        expect(field).toHaveFocus();
+        expect(heading()).not.toHaveFocus();
+        field.remove();
+    });
+
+    test.each([
         ['loading', () => new Promise<Response>(() => undefined)],
         ['error', () => Promise.resolve(new Response('', {status: 503}))],
     ])('the live region is mounted in the %s state too', async (_name, statusResponse) => {
