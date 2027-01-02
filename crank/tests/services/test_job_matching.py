@@ -158,7 +158,7 @@ class HardFilterTests(TestCase):
             2,
         )
         in_office_org = org(rto_policy="O")
-        result = rank_listing(listing(organization=in_office_org), criteria)
+        result = rank_listing(listing(organization=in_office_org, is_remote=False), criteria)
         assert result.excluded is True
         assert ExclusionReason.RTO_EXCEEDS_MAXIMUM.value in result.exclusion_reasons
 
@@ -169,7 +169,7 @@ class HardFilterTests(TestCase):
             2,
         )
         remote_org = org(rto_policy="R")
-        result = rank_listing(listing(organization=remote_org), criteria)
+        result = rank_listing(listing(organization=remote_org, is_remote=False), criteria)
         assert not result.excluded
 
     def test_hybrid_default_is_unverified_and_excluded(self):
@@ -180,7 +180,7 @@ class HardFilterTests(TestCase):
             2,
         )
         hybrid_org = org(rto_policy="H")
-        result = rank_listing(listing(organization=hybrid_org), criteria)
+        result = rank_listing(listing(organization=hybrid_org, is_remote=False), criteria)
         assert result.excluded is True
         assert ExclusionReason.REQUIREMENT_UNVERIFIED.value in result.exclusion_reasons
 
@@ -191,7 +191,7 @@ class HardFilterTests(TestCase):
         )
         hybrid_org = org(rto_policy="H")
         evidence = {"rto_policy": evidence_row("H")}
-        result = rank_listing(listing(organization=hybrid_org), criteria, evidence=evidence)
+        result = rank_listing(listing(organization=hybrid_org, is_remote=False), criteria, evidence=evidence)
         assert not result.excluded
 
     def test_hybrid_excluded_when_max_below_3(self):
@@ -201,7 +201,7 @@ class HardFilterTests(TestCase):
             2,
         )
         hybrid_org = org(rto_policy="O")
-        result = rank_listing(listing(organization=hybrid_org), criteria)
+        result = rank_listing(listing(organization=hybrid_org, is_remote=False), criteria)
         assert result.excluded is True
         assert ExclusionReason.RTO_EXCEEDS_MAXIMUM.value in result.exclusion_reasons
 
@@ -1166,6 +1166,15 @@ class OrganizationOrderTests(TestCase):
         ):
             return match_organizations(self.user, limit=25, **kwargs)
 
+    def test_a_saved_country_matches_company_locations_by_whole_words(self):
+        """Issue #645: "US" is not inside "Brussels", and "United States" is the US."""
+        self.prefer(work_location={"countries": ["US"]})
+        self.company("Brussels", ("locations", "Brussels, Belgium"))
+        self.company("Spelled", ("locations", "Boston, United States"))
+        rows = self.rank()
+        self.assertEqual([r.name for r in rows], ["Spelled", "Brussels"])
+        self.assertEqual([r.priorities_met["met"] for r in rows], [1, 0])
+
     def test_funding_stage_earns_the_priority(self):
         self.prefer(funding_stage=["B"])
         self.company("Match", ("funding_round", "Series B"))
@@ -1376,7 +1385,9 @@ class RelaxationPreviewTests(TestCase):
             schema_version=2,
         )
         in_office = org(rto_policy="O")
-        listings = [listing(1, organization=in_office), listing(2, organization=in_office)]
+        listings = [
+            listing(pk, organization=in_office, is_remote=False) for pk in (1, 2)
+        ]
         preview = relaxation_preview(self.user, queryset=listings)
         assert preview is not None
         assert preview["field"] == "work_location"

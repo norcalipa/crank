@@ -14,6 +14,7 @@ from functools import lru_cache
 from typing import Any
 
 from crank.agents.jobs import office_policy
+from crank.agents.jobs.pay import is_yearly_or_unstated
 from crank.agents.jobs.ranking_config import DEFAULT_CONFIG, RankingConfig
 from crank.models.organization import Organization
 from crank.services.hidden_characters import is_hidden_character
@@ -349,6 +350,94 @@ def _contains_token(haystack: str, term: str) -> bool:
     return re.search(r"\b" + re.escape(term) + r"\b", haystack) is not None
 
 
+# "us" in lower or title case is the pronoun ("join us", "work for us") only after
+# a word that takes one: the verbs and prepositions that precede it in English
+# prose ("most of us"). After any other word ("the us", "Remote us", "Austin TX us") it is the
+# country, as are "US", "Remote, us" and "us-remote".
+_PRONOUN_US = re.compile(
+    r"\b((?i:about|allow|allowed|allowing|allows|ask|asked|asks|at|bring|brings|call|choose|chose|contact|"
+    r"email|enable|enabled|enables|enabling|follow|following|for|force|forced|forces|from|gave|get|gets|"
+    r"give|given|gives|giving|help|helped|helping|helps|join|joined|joining|joins|let|lets|like|likes|"
+    r"make|makes|making|meet|notify|of|reach|require|required|requires|see|send|sending|sends|show|shows|"
+    r"support|supporting|supports|tell|telling|tells|to|told|visit|want|wants|with))"
+    r" (?:us|Us)(?![\w-])"
+)
+# Names that hold "United States" (or "US") but are another place.
+_OTHER_US_NAMES = re.compile(
+    r"\bunited states(?= of (?!america\b))"
+    r"|\b(?:united states|u s|usa|us)(?= (?:minor outlying|virgin) islands\b)"
+    r"|(?:(?<=\bvirgin islands )|(?<=\bvirgin islands of the ))(?:united states|u s|usa|us)$"
+)
+_US_SPELLINGS = re.compile(r"\b(?:united states of america|united states|u s a|usa|u s)\b")
+_US_WORD = re.compile(r"\bus\b")
+_US_WORD_TITLED = re.compile(r"\bUs\b")
+
+
+def _place_forms(normalized: str) -> tuple[str, str]:
+    """A normalized place as written, and with every spelling of the US as "us"."""
+    written = _OTHER_US_NAMES.sub("otherus", normalized)
+    return written, _US_SPELLINGS.sub("us", written)
+
+
+# Both caches are bounded: ranking reads the same places and saved values
+# over and over.
+@lru_cache(maxsize=8192)
+def _listing_forms(text: str) -> tuple[str, str]:
+    """Both forms of a place text, without the pronoun "us"."""
+    # "_" is a word character to the patterns below, but "Remote_US" is two words.
+    text = _WS.sub(" ", _strip_hidden(text).replace("_", " "))
+    return _place_forms(_normalized(_PRONOUN_US.sub(r"\1 pronoun", text)))
+
+
+def _word_pattern(term: str) -> re.Pattern[str] | None:
+    """What :func:`_contains_token` searches for, compiled."""
+    return re.compile(r"\b" + re.escape(term) + r"\b") if term else None
+
+
+@lru_cache(maxsize=2048)
+def _saved_forms(item: str) -> tuple[re.Pattern[str] | None, re.Pattern[str] | None, str]:
+    """The patterns for one saved place, and the name a match is reported as."""
+    normalized = _normalized(item.replace("_", " "))
+    term, canonical_term = _place_forms(normalized)
+    return _word_pattern(term), _word_pattern(canonical_term), _place_name(item, normalized)
+
+
+def _place_name(item: str, normalized: str) -> str:
+    """How a matched saved place is reported, so that no screen prints "U S".
+
+    A US spelling is "us", which both screens print as "US". A longer place that
+    holds one ("Boston, U.S.", "Eastern US") is title-cased with "US", because
+    neither screen re-cases every such name. Any other place is the saved value.
+    """
+    if _US_SPELLINGS.fullmatch(normalized) or normalized == "us":
+        return "us"
+    folded = _US_SPELLINGS.sub("us", normalized)
+    if not _US_WORD.search(folded):
+        return item
+    titled = re.sub(r"(^|[\s-])(\S)", lambda m: m[1] + m[2].upper(), folded)
+    return _US_WORD_TITLED.sub("US", titled)
+
+
+def places_in(place: Any, saved: Iterable[str]) -> list[str]:
+    """The saved places that *place* names as whole words, in alphabetical order.
+
+    US, U.S., USA and United States (of America) are one place; a US state or
+    city is not. The text as written is compared too, so a saved "America" or
+    "States" still matches as it reads. A matched US spelling is reported as
+    "us" (see :func:`_place_name`).
+    """
+    items = sorted(saved)
+    if not items or place is None:
+        return []
+    written, canonical = _listing_forms(str(place))
+    matched = []
+    for item in items:
+        pattern, canonical_pattern, name = _saved_forms(item)
+        if (pattern and pattern.search(written)) or (canonical_pattern and canonical_pattern.search(canonical)):
+            matched.append(name)
+    return list(dict.fromkeys(matched))
+
+
 def _missing_value(config: RankingConfig) -> float:
     return max(0.0, min(1.0, 0.5 - config.missing_data_penalty))
 
@@ -396,15 +485,16 @@ def _score_geography(listing: Any, criteria: JobCriteria, config: RankingConfig)
     remote = getattr(listing, "is_remote", None)
     if not location_preferences and criteria.remote_friendly is None:
         return _factor("geography", _missing_value(config), "no geography preference", criteria, config)
-    location = _normalized(getattr(listing, "location_text", ""))
-    matches = [item for item in location_preferences if item in location] if location else []
+    location_text = getattr(listing, "location_text", "")
+    location = _normalized(location_text)
+    matches = places_in(location_text, location_preferences)
     values = [1.0 if matches else 0.0] if location_preferences and location else []
     if criteria.remote_friendly is not None and isinstance(remote, bool):
         values.append(1.0 if remote == criteria.remote_friendly else 0.0)
     if not values:
         return _factor("geography", _missing_value(config), "listing geography unknown", criteria, config)
     value = max(values)
-    detail = "matched=" + (",".join(sorted(matches)) if matches else "none")
+    detail = "matched=" + (",".join(matches) if matches else "none")
     if criteria.remote_friendly is not None:
         detail += f"; remote={remote}"
     return _factor("geography", value, detail, criteria, config)
@@ -417,6 +507,8 @@ def _score_compensation(listing: Any, criteria: JobCriteria, config: RankingConf
     maximum = _decimal(getattr(listing, "compensation_max", None))
     if minimum is None and maximum is None:
         return _factor("compensation", _missing_value(config), "listing compensation unknown", criteria, config)
+    if not is_yearly_or_unstated(getattr(listing, "compensation_interval", "")):
+        return _factor("compensation", _missing_value(config), "listing pay is not yearly", criteria, config)
     currency = _text(getattr(listing, "compensation_currency", "")).upper()
     if currency and currency != criteria.currency:
         return _factor("compensation", 0.0, f"currency mismatch: {currency} != {criteria.currency}", criteria, config)
@@ -729,6 +821,10 @@ def _eval_requirement(
         threshold = criteria.min_salary
         if threshold is None:
             return RequirementOutcome(path, UNKNOWN, None, None, None)
+        # Hourly, daily or other pay cannot be compared with a yearly minimum,
+        # whatever its currency: unknown, never a mismatch.
+        if not is_yearly_or_unstated(getattr(listing, "compensation_interval", "")):
+            return RequirementOutcome(path, UNKNOWN, None, None, None)
         currency = _text(getattr(listing, "compensation_currency", "")).upper()
         if currency and currency != criteria.currency:
             # Amounts in different currencies are incomparable: a hard salary
@@ -780,6 +876,11 @@ def _eval_requirement(
         return RequirementOutcome(path, status, str(observed), sk, sid)
 
     if path == "work_location.modes":
+        # A job that says it is remote decides this itself, whatever the
+        # company's policy is. ``False`` only means "not listed as remote".
+        if getattr(listing, "is_remote", None) is True:
+            status = MATCH if "remote" in criteria.work_modes else MISMATCH
+            return RequirementOutcome(path, status, "remote", "field", "listing.is_remote")
         if evidence and fk and fk in evidence:
             row = evidence[fk]
             if not _evidence_in_scope(row, listing):
@@ -789,10 +890,6 @@ def _eval_requirement(
                 return RequirementOutcome(path, UNKNOWN, None, "evidence", row.pk)
             status = MATCH if mode in criteria.work_modes else MISMATCH
             return RequirementOutcome(path, status, mode, "evidence", row.pk)
-        is_remote = getattr(listing, "is_remote", None)
-        if is_remote is True:
-            status = MATCH if "remote" in criteria.work_modes else MISMATCH
-            return RequirementOutcome(path, status, "remote", "field", "listing.is_remote")
         # Non-remote or unknown: refine via the organization RTO policy, but an
         # unstated default ``H`` must never establish a "hybrid" match (AC-5).
         resolved = _resolve_value(
@@ -827,12 +924,14 @@ def _eval_requirement(
                 sk, sid = "field", "listing.location_text"
         if observed in (None, ""):
             return RequirementOutcome(path, UNKNOWN, None, None, None)
-        location = _normalized(observed)
-        matched = [c for c in criteria.countries if _normalized(c) and _normalized(c) in location]
+        matched = places_in(observed, criteria.countries)
         status = MATCH if matched else MISMATCH
         return RequirementOutcome(path, status, matched[0] if matched else observed, sk, sid)
 
     if path == "work_location.max_in_office_days":
+        if getattr(listing, "is_remote", None) is True:
+            status = MATCH if 0 <= criteria.max_in_office_days else MISMATCH
+            return RequirementOutcome(path, status, 0, "field", "listing.is_remote")
         resolved = _resolve_value(
             listing, organization, evidence, fk, ("rto_policy",),
             default_guard=lambda v: v == "H",
@@ -850,10 +949,10 @@ def _eval_requirement(
         return RequirementOutcome(path, status, days, sk, sid)
 
     if path == "geography.regions":
-        location = _normalized(getattr(listing, "location_text", ""))
-        if not location:
+        location_text = getattr(listing, "location_text", "")
+        if not _normalized(location_text):
             return RequirementOutcome(path, UNKNOWN, None, None, None)
-        matched = [r for r in criteria.regions if _normalized(r) and _normalized(r) in location]
+        matched = places_in(location_text, criteria.regions)
         status = MATCH if matched else MISMATCH
         return RequirementOutcome(path, status, matched[0] if matched else None, "field", "listing.location_text")
 
@@ -1091,7 +1190,6 @@ def _excluded(
     reasons: list[ExclusionReason] = []
     company = _normalized(getattr(listing, "employer_name", ""))
     title = _normalized(getattr(listing, "title", ""))
-    location = _normalized(getattr(listing, "location_text", ""))
     organization = getattr(listing, "organization", None)
     industry = _strings(_organization_value(listing, organization, "industry", "industries"))
     if company and _contains(company, criteria.excluded_companies):
@@ -1100,7 +1198,7 @@ def _excluded(
         reasons.append(ExclusionReason.EXCLUDED_TITLE)
     if industry and industry & criteria.excluded_industries:
         reasons.append(ExclusionReason.EXCLUDED_INDUSTRY)
-    if location and _contains(location, criteria.excluded_locations):
+    if places_in(getattr(listing, "location_text", ""), criteria.excluded_locations):
         reasons.append(ExclusionReason.EXCLUDED_LOCATION)
     if getattr(listing, "status", None) in {"closed", "expired"}:
         reasons.append(ExclusionReason.INACTIVE_LISTING)

@@ -70,7 +70,7 @@ class SeedE2ECommandTests(TestCase):
         self.assertTrue(source.enabled)
         listing = JobListing.all_objects.get(canonical_url=ACTIVE_LISTING_URL)
         self.assertEqual(listing.status, JobListing.Status.ACTIVE)
-        self.assertTrue(listing.is_remote)
+        self.assertFalse(listing.is_remote)
         self.assertIsNotNone(listing.organization)
 
     def test_seeds_one_extra_active_ranking_preset(self):
@@ -309,7 +309,7 @@ class SeedE2ECommandTests(TestCase):
         listing.status = JobListing.Status.EXPIRED
         listing.employer_name = "Drifted Employer"
         listing.organization = None
-        listing.is_remote = False
+        listing.is_remote = True
         listing.save()
         JobListing.all_objects.create(
             source=source,
@@ -398,7 +398,7 @@ class SeedE2ECommandTests(TestCase):
         self.assertEqual(listing.status, JobListing.Status.ACTIVE)
         self.assertEqual(listing.employer_name, "E2E Alpha Corp")
         self.assertEqual(listing.organization_id, alpha.pk)
-        self.assertTrue(listing.is_remote)
+        self.assertFalse(listing.is_remote)
         # The duplicate listing was torn down: exactly one row remains.
         self.assertEqual(
             JobListing.all_objects.filter(source=source).count(), 1

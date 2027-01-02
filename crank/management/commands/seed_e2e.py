@@ -529,7 +529,9 @@ class Command(BaseCommand):
                 employer_domain="e2e.example.test",
                 title=ACTIVE_LISTING_TITLE,
                 location_text="Remote",
-                is_remote=True,
+                # Not flagged remote: a flagged job decides work mode itself,
+                # and the evidence journeys need the company's fact to decide.
+                is_remote=False,
                 compensation_min=120000,
                 compensation_max=160000,
                 compensation_currency="USD",
@@ -563,7 +565,7 @@ class Command(BaseCommand):
                 "employer_domain": "e2e.example.test",
                 "title": ACTIVE_LISTING_TITLE,
                 "location_text": "Remote",
-                "is_remote": True,
+                "is_remote": False,
                 "compensation_min": 120000,
                 "compensation_max": 160000,
                 "compensation_currency": "USD",
@@ -595,8 +597,8 @@ class Command(BaseCommand):
                 user.save(update_fields=["password"])
             preferences = default_preferences()
             # One non-default dimension: a remote-work preference that the seeded
-            # active listing satisfies, so match_jobs returns a live ranked result
-            # with a positive work_location factor.
+            # active listing meets through the company's accepted fact, so
+            # match_jobs returns a live ranked result citing that evidence.
             preferences["work_location"]["modes"] = ["remote"]
             if username == E2E_USERNAME_B:
                 # Distinct from the first account's document so isolation
