@@ -10,7 +10,7 @@ orchestrates the shared lifecycle:
 2. Otherwise, claim the run slot via the database-backed overlap guard.
 3. If another run of this type is already active, record this invocation as
    ``skipped`` and exit ``0`` (not an error).
-4. Run the payload, finalize as ``succeeded``, and emit a New Relic event.
+4. Run the payload, finalize as ``succeeded``, and emit a telemetry event.
 5. On exception, finalize as ``failed`` with a sanitized summary and exit ``1``.
 """
 import logging

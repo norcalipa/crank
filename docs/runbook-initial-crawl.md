@@ -227,11 +227,11 @@ or `zero-active-listings` open from then on, and a first
 `job-source-alerts-quiet` window that breaches by construction, because an
 alert already open when a window starts counts against it
 (`docs/monitoring.md`, "Release decision gates", what "value" means). The manifest's own header says the
-same: unsuspend only after the bootstrap is complete and the alerts are
-wired to a policy.
+same: unsuspend only after the bootstrap is complete and the
+`inventory_health` alerts in `docs/monitoring.yaml` exist in OpenObserve
+(`sync.py apply` creates them once an alert destination named `owner` exists).
 
-Once the inventory exists and the owner has created the alert
-policy, commit `spec.suspend: false` in `k8s/crank-healthcheck-cron.yaml`.
+Once the inventory exists and so do those alerts, commit `spec.suspend: false` in `k8s/crank-healthcheck-cron.yaml`.
 The deploy
 workflows already apply that manifest on every deploy (substituting the image
 tag for `${GITHUB_SHA}`), so the `crank-healthcheck` CronJob exists,
@@ -243,11 +243,11 @@ by the next deploy. Confirm with:
 kubectl -n crank get cronjob crank-healthcheck
 ```
 
-The probe emits an `inventory_health` New Relic event. `docs/monitoring.yaml`
+The probe emits an `inventory_health` telemetry event. `docs/monitoring.yaml`
 defines the alert queries that read it (zero-enabled-sources,
 zero-active-listings, stale-inventory, repeated-failures, listing-collapse),
-but nothing in the repository creates the alert policy: until the owner
-creates it in the alerting tool, no alert fires.
+and `ops/openobserve/sync.py apply` creates them only once an alert
+destination named `owner` exists: until then no alert fires.
 
 If the probe itself cannot run (for example the database is unreachable), it
 emits a degraded `inventory_health` event with `healthy = false` and a

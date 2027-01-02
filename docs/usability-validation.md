@@ -41,20 +41,18 @@ These have **no default**. Each release gate in `release_gates:`
 events in its window the outcome is hold. Until the owner supplies N the gate
 holds whatever its query returns, so no gate can pass today. The three
 `alerts_quiet` gates also need the owner to confirm that the named alerts
-exist in the alerting tool, because nothing in the repository creates them.
+exist in the alerting tool, because `sync.py apply` creates them only once an
+alert destination named `owner` exists.
 "Exist" means more than a name: the alert's query, threshold and window equal
 its entry under `alerts:` in `docs/monitoring.yaml`, and it has been seen to
 open once. Rules: `docs/monitoring.md`, "Release decision gates".
 
-**Open: does `deadline-resource-pressure` ever open?** It is
-`sum(deadline_reached)` over `matching_batch`, and `deadline_reached` is sent
-as a boolean. NRQL does not coerce types, and this cannot be tested from the
-repository. The owner decides, when checking the alert policy for
-`matching-alerts-quiet`: if the alerting tool sums it to a non-zero number when
-a drain stops at its deadline, nothing changes; if it does not, the alert needs
-a numeric attribute or a `count` of `deadline_reached = true`, which is a change
-to `alerts:` and belongs in the gate-locking pull request, not here. Until
-then `matching-alerts-quiet` is not evidence about deadline pressure.
+**Answered: `deadline-resource-pressure` can open.** It counts the
+`matching_batch` events with `deadline_reached = true`, which is sent as a
+boolean; OpenObserve refuses to `sum` a boolean. It opened on a disposable
+OpenObserve v1.3.0 with sample events. The owner's "seen to open once" check
+still applies: until it has been done on the production server,
+`matching-alerts-quiet` is not evidence about deadline pressure.
 
 **A floor counts requests and events, not people.** Telemetry carries no user
 or session dimension, and the availability endpoints send one event per

@@ -3,13 +3,17 @@
 
 # Operations monitoring and controls
 
-Crank emits two best-effort New Relic custom event types:
+Crank sends best-effort records to a self-hosted OpenObserve
+([runbook](./runbook-openobserve.md)). Two kinds of record describe its work:
 
-- `AgentRun` is the compatibility event for scheduled lifecycle transitions.
-- `CrankOperation` is the bounded Phase 4 event. Its `event_name` is one of
-  `interactive_call`, `scheduled_run`, `source_stage`, `matching_batch`,
-  `operational_change`, `inventory_health`, `job_search_turn`,
-  `job_search_tool_invocation`, or `job_search_helpfulness_gap`.
+- `CrankOperation` events, in the `crank_operation` log stream. Each has an
+  `event_name`, one of `interactive_call`, `scheduled_run`, `source_stage`,
+  `matching_batch`, `operational_change`, `inventory_health`,
+  `job_search_turn`, `job_search_tool_invocation`, or
+  `job_search_helpfulness_gap` (the full list is `allowed_event_names` in
+  [`monitoring.yaml`](./monitoring.yaml)).
+- `AgentRun` records of scheduled lifecycle transitions, kept for
+  compatibility, in the `crank_app` stream with `record_type = 'agent_run'`.
 
 Only stable operational attributes are accepted: run type, status, stage,
 registered adapter key, reason code, bounded counters, latency/duration,
@@ -23,10 +27,16 @@ metrics](#assistant-and-data-freshness-metrics). Unknown values are recorded as
 
 ## Dashboard and alert queries
 
-The checked-in query definitions in [`monitoring.yaml`](./monitoring.yaml) are
-the source of truth for a New Relic dashboard and alert policy. They intentionally
-use `FACET` only on the bounded dimensions `run_type`, `stage`, `source_key`,
+The checked-in SQL in [`monitoring.yaml`](./monitoring.yaml) is the source of
+truth for the dashboard queries, alerts and release gates. The queries group
+only by bounded dimensions such as `run_type`, `stage`, `source_key`,
 `reason_code`, and `tool` (per-datasource tool invocation).
+
+To run a widget or gate query, open the OpenObserve web page, go to Logs,
+choose the stream `crank_operation`, turn SQL mode on, paste the query, and set
+the time range to exactly the entry's `window`, ending now. The query itself
+holds no time bound, so a wrong time range gives a wrong answer. Nothing in the
+repository builds a dashboard from `widgets:`.
 
 The dashboard answers:
 
@@ -42,6 +52,11 @@ or resource pressure, estimated cost limit, rejection spikes, and backlog.
 Each alert links to the runbook action: inspect sanitized admin runs, disable
 the affected source/capability, fix the upstream or capacity issue, then
 re-enable only after a confirmed healthy run.
+
+`ops/openobserve/sync.py apply` creates the alerts. It creates none until an
+alert destination named `owner` exists, so until then nothing is sent
+([Turn on alerts](./runbook-openobserve.md#turn-on-alerts-optional-later)).
+`no-recent-success` is created switched off while no scheduled job is enabled.
 
 ## Redis is a cache, not a system of record
 
@@ -191,16 +206,16 @@ pages, `metrics:` stays `baseline_only` and `alerts:` is unchanged.
 - A **`baseline_required`** gate has `threshold: null`. Its query can be run
   and its value recorded, but it cannot pass or fail until a baseline exists.
 
-**What "sample" means.** Every gate has a `sample_nrql` and a `min_sample`
+**What "sample" means.** Every gate has a `sample_sql` and a `min_sample`
 floor. The sample counts only events that carry the measurement the gate
 reads, so an error event, or an event emitted by another phase, cannot meet a
 floor:
 
-| Gate | Sample (`sample_nrql`) |
+| Gate | Sample (`sample_sql`) |
 |---|---|
-| `kind: nrql`, ratio query (`a / b`) | the denominator of the ratio — a share of nothing is not a measurement |
-| `kind: nrql`, any other aggregate (`percentile`, `max`) | the number of events in the window that carry the attribute the query aggregates |
-| `kind: nrql`, a gauge that reads 0 when nothing happened, or a stock that exists before the phase starts (`publication-outbox-age`, `evidence-stale-share`) | the phase's own activity, not the events the value reads. `publication-outbox-age` reads `max(outbox_oldest_age_seconds)` over the probe's `pipeline_health` events (a degraded event, `healthy: false`, carries no gauge) but its sample is `sum(processed)` over completed `publication_sweep` events: an empty outbox with the consumer off reads age 0 on every probe tick, and the probe sends at most 96 events a day whatever the consumer does. `evidence-stale-share` samples `sum(items_succeeded)` over completed `company_profile_crawl` stages (the crawler reports `completed` for an empty or wholly rejected fetch, which persists nothing and adds 0), because the accepted rows already exist and the freshness policy (90 to 365 days per field) cannot move a share inside a 24-hour window. A window with no sweep or crawl holds |
+| `kind: sql`, ratio query (`a * 1.0 / NULLIF(b, 0)`) | the denominator of the ratio — a share of nothing is not a measurement |
+| `kind: sql`, any other aggregate (`approx_percentile_cont`, `max`) | the number of events in the window that carry the attribute the query aggregates |
+| `kind: sql`, a gauge that reads 0 when nothing happened, or a stock that exists before the phase starts (`publication-outbox-age`, `evidence-stale-share`) | the phase's own activity, not the events the value reads. `publication-outbox-age` reads `max(outbox_oldest_age_seconds)` over the probe's `pipeline_health` events (a degraded event, `healthy: false`, carries no gauge) but its sample is `sum(processed)` over completed `publication_sweep` events: an empty outbox with the consumer off reads age 0 on every probe tick, and the probe sends at most 96 events a day whatever the consumer does. `evidence-stale-share` samples `sum(items_succeeded)` over completed `company_profile_crawl` stages (the crawler reports `completed` for an empty or wholly rejected fetch, which persists nothing and adds 0), because the accepted rows already exist and the freshness policy (90 to 365 days per field) cannot move a share inside a 24-hour window. A window with no sweep or crawl holds |
 | `kind: alerts_quiet` | the number of `signal_event` events in the window that match `signal_filter`: the event the named alerts read, narrowed to the ones this phase emits with a measurement. "No alert opened" is also true when nothing emits, so quiet counts only while the signal is live |
 
 **A sample counts requests and events, not people.** Telemetry has no user
@@ -227,24 +242,68 @@ has `publication_lag_*` attributes.
 
 **What "value" means.**
 
-- `kind: nrql`: the single number the `nrql` query returns when it is run at
-  the end of the window.
+- `kind: sql`: the single number the `sql` query returns over the `window`,
+  run at the end of the window.
 - `kind: alerts_quiet`: the number of the gate's named alerts that were
-  **open at any time in the window**, read from the alerting tool's incident
-  history (not by re-running the alert queries, whose own windows are minutes
-  or hours). An alert that was already open when the window started counts.
+  **open at any time in the window**, read from OpenObserve's alert history
+  (not by re-running the alert queries, whose own windows are minutes or
+  hours). An alert that was already open when the window started counts.
   This is why step 4 below needs the owner to have confirmed the alerts exist
   in the tool: without a policy there is no history to read. "Exist" means the
   alert's query, threshold and window equal its entry under `alerts:` in
-  `docs/monitoring.yaml`, and it has been seen to open once. Seen to open is
-  the check that matters for `deadline-resource-pressure`, which sums
-  `deadline_reached`, an attribute sent as a boolean; whether the alerting tool
-  sums it to a non-zero number is not tested here (see the pending decision in
+  `docs/monitoring.yaml` (`sync.py check` reports no difference), and it has
+  been seen to open once. Seen to open is the check that matters for
+  `deadline-resource-pressure`, which counts the events with
+  `deadline_reached = true` (see the decision in
   `docs/usability-validation.md`). No quiet gate names `rejection-spike`: it
   sums `items_failed`, which the job pipeline's `source_stage` events do not
   carry.
 
-**A clean window.** A gate's queries end `SINCE <window> ago`, so a result
+**Reading an `alerts_quiet` value.** OpenObserve records one history row per
+check only while its local usage reporting is on. The checked-in
+[manifest](../ops/openobserve/openobserve.yml) sets
+`ZO_USAGE_REPORTING_ENABLED` to `"false"`, so **the alert history is empty and
+the three `alerts_quiet` gates hold**. An empty history is no value, never 0,
+and the Incidents page is not evidence either. Once history is recorded, read
+it for each named alert from one hour before the window starts to its end:
+
+- A row whose `status` is not `normal` and that met the condition means the
+  alert was open. `notify_failed` is such a row: it fired and was not
+  delivered. Count that alert.
+- If no named alert was open, the value is 0 only when every named alert has
+  `normal` rows across the whole window with no gap longer than that alert's
+  own `window` under `alerts:`. A missing or disabled alert, a check that failed
+  or was skipped, or a gap makes it **no value**.
+
+**What a query answers when there is nothing to read.** "Nothing" is an empty
+`crank_operation` stream, or events that lack the field. A `count` answers 0.
+A `sum`, `max`, percentile, `last_value`, or a ratio whose denominator is 0
+answers no value (an empty result). A query that fails, for example because the
+stream or a column does not exist, also answers no value: run `sync.py apply`,
+which creates both. No value never passes.
+
+A number that arrives as text turns its whole column into text, and `max` then
+compares alphabetically. A gate has no value while `sync.py check` reports a
+stream difference.
+
+| Gate | Value with nothing to read | Sample with nothing to read | An event that lacks a field | Outcome with nothing to read |
+|---|---|---|---|---|
+| `priorities-apply-success` | no value | 0 | no `decision`: not read; no `status`: counted as not applied | hold |
+| `interactive-reply-success` | no value | 0 | no `phase`: counted in neither part | hold |
+| `interactive-alerts-quiet` | no value without alert history | 0 | no `status`: not sampled | hold |
+| `interactive-time-to-first-result` | no value | 0 | no `seconds_to_first_result`: sampled, but not part of the value | hold |
+| `job-source-alerts-quiet` | no value without alert history | 0 | no `enabled_sources`: not sampled | hold |
+| `job-matches-source-unavailable` | no value | 0 | no `surface`: not read; no `state`: counted as not unavailable | hold |
+| `assistant-ready-share` | no value | 0 | no `surface`, `state` or `cached`: not read | hold |
+| `publication-outbox-age` | no value | no value | no `outbox_oldest_age_seconds` or `processed`: adds nothing | hold |
+| `publication-to-match-lag` | no value | 0 | no `stage` or `publication_lag_count`: not read; no `publication_lag_max_seconds`: sampled, but not part of the value | hold |
+| `matching-alerts-quiet` | no value without alert history | 0 | no `stage`: not sampled | hold |
+| `evidence-stale-share` | no value | no value | a row count or `items_succeeded` that is missing is skipped | hold |
+
+If **no** event in the window carries a field that a `sum`, `max`,
+`last_value` or percentile reads, the result is no value, as on an empty stream.
+
+**A clean window.** A gate's queries are run over the last `window`, so a result
 describes the phase only if the whole window lies after the phase was
 enabled. The window is clean when both hold:
 
@@ -291,7 +350,7 @@ examples only. They are not defaults and are not proposed values.
 `threshold: 0.90`), supposing the owner had locked `min_sample: 200` and the
 window is clean:
 
-| `sample_nrql` (attempted turns) | `nrql` (replied ÷ attempted) | Decided at | Outcome |
+| `sample_sql` (attempted turns) | `sql` (replied ÷ attempted) | Decided at | Outcome |
 |---|---|---|---|
 | 150 | 0.97 | step 3: 150 is below 200 | hold |
 | 240 | 0.88 | step 6: 0.88 is below 0.90 | breach |
@@ -303,7 +362,7 @@ As checked in (`min_sample: null`) all four are hold at step 1.
 *Aggregate gate* — `publication-outbox-age` (`operator: above`), supposing
 `min_sample: 20` and a clean window:
 
-| `sample_nrql` (items processed by completed sweeps) | `nrql` (oldest age in the window, seconds) | `threshold` | Decided at | Outcome |
+| `sample_sql` (items processed by completed sweeps) | `sql` (oldest age in the window, seconds) | `threshold` | Decided at | Outcome |
 |---|---|---|---|---|
 | 24 | 5400 | `null` (as checked in) | step 5 | hold |
 | 24 | 5400 | 3600 | step 6: 5400 is above 3600 | breach |
@@ -314,7 +373,7 @@ As checked in (`min_sample: null`) all four are hold at step 1.
 *Alerts-quiet gate* — `matching-alerts-quiet` (`operator: above`,
 `threshold: 0`), supposing `min_sample: 500` and a clean window:
 
-| `sample_nrql` (`match_recompute` batches) | Named alerts open in the window | `policy_confirmed` | Decided at | Outcome |
+| `sample_sql` (`match_recompute` batches) | Named alerts open in the window | `policy_confirmed` | Decided at | Outcome |
 |---|---|---|---|---|
 | 2016 | 0 | `false` (as checked in) | step 4 | hold |
 | 2016 | 0 | `true` | step 7 | pass |
@@ -330,13 +389,13 @@ No gate can pass as checked in: every `min_sample` is `null` and every
 release (one replied turn is 100%), so no floor is invented here; the floors
 are listed with the other
 [decisions pending owner confirmation](usability-validation.md#decisions-pending-owner-confirmation).
-`window` is the `SINCE` clause of the gate's queries. The two gates that read
-`pipeline_health` gauges (`max()` for `publication-outbox-age`, `latest()` for
-`evidence-stale-share`) use a 24-hour window; the 14 days in their phase's
+`window` is the time range the gate's queries are run over. The two gates that read
+`pipeline_health` gauges (`max()` for `publication-outbox-age`, `last_value()`
+for `evidence-stale-share`) use a 24-hour window; the 14 days in their phase's
 decision row is how long the phase is observed before deciding. For
 `publication-outbox-age` that 24-hour window is the only limit on what `max()`
 sees: a stall on day 3 is not in the value read at the end, so either read the
-gate daily during the 14 days or move it to `SINCE 14 days ago` when the floor
+gate daily during the 14 days or set its `window` to 14 days when the floor
 is locked.
 
 **Locking a gate.** After at least 14 days of data with the capability
@@ -376,7 +435,7 @@ limits continue to apply.
 ## Test and deployment procedure
 
 Run `python manage.py migrate` before deploying the admin controls. Verify the
-dashboard with mocked `newrelic.agent` events in tests, then perform one enabled
-fixture-backed run. For an incident: capture the sanitized run ID/correlation
+dashboard queries against sample records in a disposable OpenObserve of the
+pinned version, then perform one enabled fixture-backed run. For an incident: capture the sanitized run ID/correlation
 ID, disable the source or capability with confirmation, verify the next run is
 skipped/isolated, remediate, and re-enable with a second audited confirmation.

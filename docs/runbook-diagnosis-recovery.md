@@ -14,7 +14,7 @@
 1. Open Django admin → AgentRun records.
 2. Filter by run type and status.
 3. Check `started_at`, `finished_at`, and `error_summary` fields.
-4. The `correlation_id` field links runs across logs and New Relic events.
+4. The `correlation_id` field links runs across logs and telemetry events.
 
 ### Query via shell
 
@@ -29,9 +29,16 @@ for r in runs:
     print(r.correlation_id, r.run_type, r.status, r.error_summary)
 ```
 
-### New Relic
+### OpenObserve
 
-Search for the `correlation_id` in New Relic logs and events to trace a run's full lifecycle.
+To trace a run's lifecycle, search both log streams for its `correlation_id` in
+the [OpenObserve web page](./runbook-openobserve.md): under Logs, choose
+`crank_app` (agent-run records) or `crank_operation` (events), turn SQL mode on
+and set the time range to cover the run.
+
+```sql
+SELECT * FROM crank_app WHERE correlation_id = '<id>' ORDER BY _timestamp
+```
 
 ## Stale Locks
 
@@ -62,7 +69,10 @@ Retries use bounded exponential backoff with jitter for transient failures only.
 
 ## Alerts
 
-Configure New Relic alerts for:
+The alerts are the `alerts:` and `server_alerts:` blocks of
+[`monitoring.yaml`](./monitoring.yaml); see
+[Turn on alerts](./runbook-openobserve.md#turn-on-alerts-optional-later).
+Conditions to watch:
 - Failed runs (status = `failed`).
 - Stale locks (runs in `running` longer than `AGENT_RUN_STALE_AFTER_SECONDS`).
 - Cost threshold approach (`LLM_PER_USER_COST_LIMIT_USD`).

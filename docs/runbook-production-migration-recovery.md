@@ -138,7 +138,7 @@ environment instead.
 ## 6. Monitor the verification window
 
 For the agreed verification window (record its start and end), monitor the
-application logs, error rate, and New Relic. Search for the original and
+application logs, error rate, and OpenObserve. Search for the original and
 related errors, including:
 
 - `ProgrammingError`;

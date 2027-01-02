@@ -1,9 +1,9 @@
 # Copyright (c) 2024 Isaac Adams
 # Licensed under the MIT License. See LICENSE file in the project root for full license information.
-# Read-only job-inventory health probe. Emits the inventory_health New Relic
-# event and exits non-zero when the inventory is unhealthy so the job's failure
+# Read-only job-inventory health probe. Emits the inventory_health
+# telemetry event and exits non-zero when the inventory is unhealthy so the job's failure
 # can be observed. Set suspend: false only after the bootstrap is complete and
-# the inventory_health alerts in docs/monitoring.yaml are wired to a policy.
+# the inventory_health alerts in docs/monitoring.yaml exist in OpenObserve.
 ---
 apiVersion: batch/v1
 kind: CronJob

@@ -60,7 +60,7 @@ decision; each is evaluated independently.
 | Privacy sign-off | Confirmed in Stage 1 |
 | Accessibility sign-off | Confirmed in Stage 1 |
 | Source-policy confirmation | N/A |
-| Pass/Fail evidence | `AgentRun` records + New Relic dashboard |
+| Pass/Fail evidence | `AgentRun` records + OpenObserve `crank_operation` queries |
 
 ### Stage 3: Limited Production
 
@@ -156,7 +156,7 @@ decision; each is evaluated independently.
 | Privacy sign-off | Confirmed in Stage 1 |
 | Accessibility sign-off | Confirmed in Stage 1 |
 | Source-policy confirmation | `SourceCatalog` approval current |
-| Pass/Fail evidence | `SourceRun` + `AgentRun` + New Relic |
+| Pass/Fail evidence | `SourceRun` + `AgentRun` + OpenObserve |
 
 ### Stage 3: Limited Production
 
@@ -246,7 +246,7 @@ decision; each is evaluated independently.
 | Privacy sign-off | Confirmed in Stage 1 |
 | Accessibility sign-off | Confirmed in Stage 1 |
 | Source-policy confirmation | `JobSourceCatalog` approval current |
-| Pass/Fail evidence | `AgentRun` + New Relic matching_batch events |
+| Pass/Fail evidence | `AgentRun` + OpenObserve matching_batch events |
 
 ### Stage 3: Limited Production
 
@@ -580,9 +580,11 @@ rules are in `docs/monitoring.md`, "Release decision gates"; in short:
 - An `alerts_quiet` gate needs two more things before "no alert opened" counts
   as evidence: its signal event must be arriving (the floor counts that event
   over the window), and the owner must have confirmed that the named alerts
-  exist in the alerting tool. The repository defines the alert queries in
-  `docs/monitoring.yaml` but nothing in it creates the alert policy, so this
-  is a manual check, recorded in the decision record. "Exist" means the
+  exist in the alerting tool. `ops/openobserve/sync.py apply` creates them
+  from `docs/monitoring.yaml`, but only once an alert destination named
+  `owner` exists, so this is a manual check, recorded in the decision record.
+  Their history must also be recorded for the whole window (`docs/monitoring.md`,
+  "Reading an `alerts_quiet` value"): an empty history is not quiet. "Exist" means the
   alert's query, threshold and window equal its entry in
   `docs/monitoring.yaml` and it has been seen to open once; a same-named
   alert with another threshold does not satisfy it.
@@ -611,10 +613,10 @@ Entry criteria that the repository does not yet satisfy:
   not named by `job-source-alerts-quiet`: it sums `items_failed`, which the
   job pipeline's `source_stage` events do not carry, so it cannot open in
   this phase.
-- **`match_recompute`: an alert to try.** `deadline-resource-pressure` sums
-  `deadline_reached`, which is sent as a boolean. Whether the alerting tool
-  sums it to a non-zero number is not tested here; the owner's "seen to open
-  once" check settles it (see the decision in
+- **`match_recompute`: an alert to try.** `deadline-resource-pressure` counts
+  the events with `deadline_reached = true`, which is sent as a boolean. It
+  opened on a disposable OpenObserve v1.3.0 with sample events; the owner's
+  "seen to open once" check still applies on the production server (see
   `docs/usability-validation.md`).
 - **`publication` phase**: nothing schedules the drain. `publication_sweep`
   is the only consumer of the outbox and no CronJob in `k8s/` or `deploy/`
@@ -670,7 +672,7 @@ the *record format*, not a decision.
 | Readiness record | _`python manage.py readiness_baseline --out <file>`: `source_version`, `fixtures.revision`, `release_verdict`_ |
 | Source / fixture readiness | _`source_counts`, `inventory.violations`, `listing_counts.active_from_live_sources`; fixtures must be absent for a production decision_ |
 | Post-merge check | _time of the HTTP 200 from `/healthz/ready/` with the capability `enabled: true` and `ok: true`; gate windows start here_ |
-| Gate results | _per gate: window start and end, observed value, sample (`sample_nrql` result) against the locked floor, the step that decided, pass / breach / hold_ |
+| Gate results | _per gate: window start and end, observed value, sample (`sample_sql` result) against the locked floor, the step that decided, pass / breach / hold_ |
 | Alert policy check | _for each `alerts_quiet` gate: who confirmed each named alert exists in the alerting tool with the query, threshold and window of `docs/monitoring.yaml` and has been seen to open once, and when_ |
 | Failures | _what failed or was assisted, with issue numbers_ |
 | Follow-up fixes | _issue or PR numbers, each fixed or explicitly accepted_ |
@@ -682,8 +684,8 @@ the *record format*, not a decision.
 - **Run records:** `AgentRun` (status, counts, error_summary, correlation_id)
 - **Source records:** `SourceRun` (per-source status, counts)
 - **Change audit:** `OperationalChangeAudit` (actor, action, old/new, confirmed)
-- **Monitoring events:** New Relic custom events (CrankOperation)
-- **Dashboard links:** New Relic dashboards (see `docs/monitoring.md`)
+- **Monitoring events:** `CrankOperation` events, in the OpenObserve `crank_operation` stream
+- **Dashboard queries:** `widgets:` in `docs/monitoring.yaml` (see `docs/monitoring.md`)
 
 No secrets, credentials, prompts, or user data are stored in rollout records.
 The `_safe_value` redaction in `OperationalChangeAudit` enforces this at the

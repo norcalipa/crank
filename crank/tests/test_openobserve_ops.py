@@ -21,6 +21,7 @@ import signal
 import stat
 import subprocess
 import tempfile
+import textwrap
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -312,7 +313,10 @@ class SchemaTests(SimpleTestCase):
         )
 
     def test_the_server_alerts(self):
-        alerts = {a["name"]: a for a in sync.load_alerts()}
+        # The application alerts are covered in test_openobserve_queries.py.
+        alerts = {
+            a["name"]: a for a in sync.load_alerts() if a["stream_name"] != "crank_operation"
+        }
         self.assertEqual(
             {
                 name: (
@@ -353,7 +357,7 @@ class SchemaTests(SimpleTestCase):
                 )
                 self.assertEqual(alert["destinations"], ["owner"])
                 self.assertIs(alert["is_real_time"], False)
-                self.assertIs(alert["enabled"], True)
+                self.assertIs(alert["enabled"], alert["name"] != "no-recent-success")
 
     def test_the_comparison_goes_in_having(self):
         body = sync.alert_body(
@@ -592,6 +596,163 @@ class VolumeRunbookTests(SimpleTestCase):
             self.assertEqual(image.read_text(), "history")
 
 
+def _runbook_blocks():
+    text = (REPO_ROOT / "docs" / "runbook-openobserve.md").read_text(encoding="utf-8")
+    return [
+        textwrap.dedent(block)
+        for block in re.findall(r"^ *```sh\n(.*?)^ *```$", text, re.M | re.S)
+    ]
+
+
+def _block(*marks):
+    # A mark that starts with a newline matches only an unindented line.
+    found = [b for b in _runbook_blocks() if all(mark in f"\n{b}" for mark in marks)]
+    assert len(found) == 1, (marks, len(found))
+    return found[0]
+
+
+#: The six chained blocks that delete or apply something after a step that can fail.
+RUNBOOK_CHAINS = {
+    "first tokens": ('oo token crank --out "$HOME/oo-crank.env" &&', "oo token vitals"),
+    "sidecar token": ("oo token vitals-2",),
+    "crank token": ("oo token crank-2",),
+    "upgrade": ("git switch main", "scale deployment/openobserve"),
+    "go back": ("D=DATE C=COMMIT",),
+    "switch on": ("\nk3s kubectl -n crank create secret generic crank-telemetry",),
+}
+#: The two openobserve-root blocks. They shred the typed file whatever happened,
+#: so they act on the saved exit status instead of stopping at the failed step.
+ADMIN_SECRET_BLOCKS = {
+    "first install": ("create namespace observability",),
+    "replace": ("{\numask 077",),
+}
+_DESTRUCTIVE = re.compile(r"\b(delete|apply|create|restart|scale|mv|cp|shred)\b")
+
+#: ``oo`` is a shell function in the runbook; everything else is a program.
+_STUB = """#!/bin/sh
+line="$(basename "$0") $*"
+echo "$line" >> "$CALLS"
+if [ "$(wc -l < "$CALLS")" -eq "$FAIL_AT" ]; then exit 1; fi
+case "$line" in "editor "*) echo typed > "$1" ;; esac
+case "$line" in *" get pods "*-o\\ name*) printf '%s' "$PODS" ;; esac
+"""
+
+
+class RunbookBlockTests(SimpleTestCase):
+    def run_block(self, block, fail_at=0, pods="", prelude="oo() { stub-oo \"$@\"; }\n"):
+        with tempfile.TemporaryDirectory() as folder:
+            calls = Path(folder) / "calls"
+            calls.touch()
+            # ``sudo`` is only recorded, so nothing it would run is run.
+            for name in ("k3s", "sudo", "git", "shred", "stub-oo", "editor"):
+                stub = Path(folder) / name
+                stub.write_text(_STUB)
+                stub.chmod(0o700)
+            subprocess.run(
+                ["/bin/sh", "-c", prelude + block],
+                env={
+                    "PATH": f"{folder}{os.pathsep}/usr/bin{os.pathsep}/bin",
+                    "HOME": folder,
+                    "CALLS": str(calls),
+                    "FAIL_AT": str(fail_at),
+                    "PODS": pods,
+                    "EDITOR": "editor",
+                    "TMPDIR": folder,
+                },
+                capture_output=True,
+                timeout=30,
+            )
+            return calls.read_text().splitlines()
+
+    def test_nothing_is_deleted_or_applied_after_a_failed_step(self):
+        for label, marks in RUNBOOK_CHAINS.items():
+            block = _block(*marks)
+            complete = self.run_block(block)
+            self.assertTrue(any(_DESTRUCTIVE.search(call) for call in complete), label)
+            for step, call in enumerate(complete, start=1):
+                # ``wait`` may fail when the pod is already gone; the next
+                # line checks for that itself. ``go back`` ends in a pipeline:
+                # its two sides start together, and nothing follows them.
+                if " wait " in call or "git show" in call or call.endswith("apply -f -"):
+                    continue
+                with self.subTest(block=label, failed=call):
+                    after = self.run_block(block, fail_at=step)[step:]
+                    self.assertEqual(
+                        [c for c in after if _DESTRUCTIVE.search(c)], []
+                    )
+
+    def test_a_failed_admin_secret_step_applies_and_restarts_nothing(self):
+        acting = re.compile(r" (apply -f|rollout restart) ")
+        for label, marks in ADMIN_SECRET_BLOCKS.items():
+            block = _block(*marks)
+            complete = self.run_block(block)
+            self.assertTrue(any(acting.search(call) for call in complete), label)
+            steps = [
+                (step, call)
+                for step, call in enumerate(complete, start=1)
+                if call.startswith("editor ") or " secret " in call
+            ]
+            self.assertEqual(len(steps), 3, steps)
+            for step, call in steps:
+                with self.subTest(block=label, failed=call):
+                    after = self.run_block(block, fail_at=step)[step:]
+                    self.assertEqual(
+                        [c for c in after if acting.search(c) or " secret " in c], []
+                    )
+                    self.assertTrue(any(c.startswith("shred -u ") for c in after), after)
+
+    def test_a_pod_still_running_stops_the_upgrade_and_the_way_back(self):
+        for label in ("upgrade", "go back"):
+            with self.subTest(block=label):
+                calls = self.run_block(_block(*RUNBOOK_CHAINS[label]), pods="pod/openobserve-1")
+                self.assertTrue(any("--replicas=0" in c for c in calls))
+                self.assertEqual([c for c in calls if re.search(r" (cp|mv|apply) ", c)], [])
+
+    def test_finished_pods_are_not_waited_for(self):
+        live = "--field-selector=status.phase!=Failed,status.phase!=Succeeded"
+        for label in ("upgrade", "go back"):
+            with self.subTest(block=label):
+                calls = self.run_block(_block(*RUNBOOK_CHAINS[label]))
+                looking = [c for c in calls if " wait " in c or " get pods " in c]
+                self.assertTrue(looking)
+                for call in looking:
+                    self.assertIn(live, call)
+
+    def test_an_unset_commit_applies_nothing_from_a_new_terminal(self):
+        last = _block(*RUNBOOK_CHAINS["go back"]).strip().splitlines()[-1]
+        self.assertIn("apply -f -", last)
+        self.assertEqual(
+            [c for c in self.run_block(last) if c.startswith("git ")], []
+        )
+        self.assertIn("git show abc:ops/openobserve/openobserve.yml", self.run_block("C=abc\n" + last))
+
+    def test_blocks_that_can_swallow_pasted_lines_are_braced(self):
+        for marks in (
+            ("findmnt /data/openobserve/mnt", "stat -c"),
+            ("create namespace observability",),
+            ('"${EDITOR:-nano}"', "rollout restart"),
+        ):
+            with self.subTest(block=marks[0]):
+                lines = _block(*marks).strip().splitlines()
+                self.assertEqual((lines[0], lines[-1]), ("{", "}"))
+
+    def test_every_block_is_valid_shell(self):
+        for block in _runbook_blocks():
+            with self.subTest(block=block[:60]):
+                done = subprocess.run(
+                    ["/bin/sh", "-n", "-c", block], capture_output=True, text=True, timeout=10
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_the_runbook_says_how_to_find_a_copy_and_check_the_switch_on(self):
+        text = (REPO_ROOT / "docs" / "runbook-openobserve.md").read_text(encoding="utf-8")
+        self.assertIn("sudo ls /data/openobserve\n", text)
+        switch_on = text.split("### 4. Switch crank on")[1].split("### HTTPS")[0]
+        self.assertIn(
+            "Then run the two checks under [Rotate a token](#rotate-a-token).", switch_on
+        )
+
+
 class SyncTests(SimpleTestCase):
     def setUp(self):
         self.server = _fake_server(self)
@@ -623,6 +784,8 @@ class SyncTests(SimpleTestCase):
             set(self.server.streams), {s["name"] for s in sync.load_streams()}
         )
         self.assertEqual(self.server.alerts, {})
+        self.assertEqual(len(self.names()), 17)
+        self.assertEqual([path for _, path in self.server.writes if "alerts" in path], [])
         for name in self.names():
             self.assertIn(
                 f"skipped alert {name}: no alert destination named 'owner'", output
@@ -636,7 +799,7 @@ class SyncTests(SimpleTestCase):
         self.assertNotIn("DIFFERENT", output)
         for name in self.names():
             self.assertIn(f"PENDING SETUP alert {name}", output)
-        self.assertIn("0 difference(s), 5 alert(s) pending setup", output)
+        self.assertIn("0 difference(s), 17 alert(s) pending setup", output)
         self.assertEqual(self.server.writes, [])
 
     def test_drift_fails_the_check_while_alerts_are_pending(self):
@@ -645,7 +808,7 @@ class SyncTests(SimpleTestCase):
         status, output = self.run_sync("check")
         self.assertEqual(status, 1, output)
         self.assertIn("DIFFERENT stream host_vitals: field load1 is missing", output)
-        self.assertIn("1 difference(s), 5 alert(s) pending setup", output)
+        self.assertIn("1 difference(s), 17 alert(s) pending setup", output)
 
     def test_a_later_apply_creates_the_alerts_and_then_changes_nothing(self):
         self.run_sync("apply")
@@ -665,6 +828,22 @@ class SyncTests(SimpleTestCase):
             (0, "0 difference(s), 0 alert(s) pending setup\n"),
         )
         self.assertEqual(self.server.writes, [])
+
+    def test_apply_keeps_the_success_alert_switched_off(self):
+        self.server.destinations.add("owner")
+        self.run_sync("apply")
+        identifier, alert = next(
+            (i, a) for i, a in self.server.alerts.items() if a["name"] == "no-recent-success"
+        )
+        self.assertIs(alert["enabled"], False)
+        self.assertEqual(self.run_sync("check")[0], 0)
+        # Switched on in the web page: reported, and switched off again.
+        self.server.alerts[identifier]["enabled"] = True
+        status, output = self.run_sync("check")
+        self.assertEqual(status, 1, output)
+        self.assertIn("DIFFERENT alert no-recent-success: enabled differs", output)
+        self.run_sync("apply")
+        self.assertIs(self.server.alerts[identifier]["enabled"], False)
 
     def test_check_names_each_difference_and_apply_repairs_it(self):
         self.server.destinations.add("owner")
@@ -696,7 +875,7 @@ class SyncTests(SimpleTestCase):
             status, output = self.run_sync(command)
             self.assertEqual(status, expected, output)
         self.assertIn(
-            "DIFFERENT alert renamed-away: enabled but not in server_alerts", output
+            "DIFFERENT alert renamed-away: enabled but not in monitoring.yaml", output
         )
         self.assertEqual(self.server.writes, [])
         old["enabled"] = False

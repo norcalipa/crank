@@ -63,7 +63,7 @@ These decisions remove major implementation ambiguities. Revisit them only throu
 | Score updates | Transactionally deactivate the previous active score and create a new active observation | Preserves history while respecting the existing active-row constraint |
 | Unknown employers | Record as unresolved; do not create `Organization` rows automatically | Prevents untrusted sources from mutating the organization catalog |
 | Notifications | Authenticated in-app presentation for MVP | Email and other channels require separate consent and delivery infrastructure |
-| Observability | Structured logs, persisted run summaries, and New Relic events/alerts | Builds on the repository's existing New Relic integration |
+| Observability | Structured logs, persisted run summaries, and telemetry events and SQL alerts in a self-hosted OpenObserve | No paid service; see the [runbook](./runbook-openobserve.md) |
 
 Provider and source credentials must be supplied through environment-backed secrets. Secrets, raw credentials, and complete external responses must not be logged or stored in source control.
 
@@ -177,7 +177,7 @@ the only agent layer in this deliverable; there is no agent framework.
 - Commands and adapters must be idempotent, resumable at a source boundary, and safe under overlapping scheduler invocations.
 - Use bounded retries with exponential backoff and jitter only for transient failures.
 - Apply per-run, per-user, and global LLM token/cost limits. Record usage without storing prompt content in metrics.
-- Redact secrets and sensitive user content from logs, traces, New Relic events, and error messages.
+- Redact secrets and sensitive user content from logs, traces, telemetry events, and error messages.
 - Require owner-scoped queries for preferences, conversations, and matches. Admin access must be auditable.
 - Provide preference and conversation export/deletion paths and document retention periods.
 - Validate model output against an explicit schema before it reaches persistence or source adapters.
@@ -250,7 +250,7 @@ Issues are the executable specification. The phase checklists below describe sco
 
 - [ ] Add end-to-end tests for interactive and scheduled flows, including authorization, prompt injection, SSRF, and privacy controls.
 - [ ] Test scheduler overlap, retries, partial failures, source throttling, volume, and run-window performance.
-- [ ] Configure New Relic dashboards/alerts and admin run/source controls.
+- [ ] Configure OpenObserve dashboards/alerts and admin run/source controls.
 - [ ] Complete accessibility and user acceptance testing.
 - [ ] Publish user privacy/help documentation and operator runbooks.
 - [ ] Roll out behind feature flags with explicit staging and production success/rollback gates.

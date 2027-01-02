@@ -99,7 +99,7 @@ class AgentRun(TimeStampedModel):
     """One scheduled agent run and its outcome summary.
 
     Stores run type, status lifecycle, timestamps, a correlation id for tracing
-    across logs and New Relic events, generic outcome counters, and a sanitized
+    across logs and telemetry events, generic outcome counters, and a sanitized
     (secret-free, bounded) error summary. It deliberately does **not** store raw
     credentials, requests, or untrusted external data.
     """
@@ -130,7 +130,7 @@ class AgentRun(TimeStampedModel):
         default=Status.PENDING,
         db_index=True,
     )
-    # Shared across this run's logs and New Relic events for correlation.
+    # Shared across this run's logs and telemetry events for correlation.
     correlation_id = models.UUIDField(
         default=uuid.uuid4,
         editable=False,
