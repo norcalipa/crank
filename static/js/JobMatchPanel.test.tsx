@@ -696,9 +696,9 @@ describe('JobMatchPanel', () => {
         });
 
         test.each([
-            ['no_matches', {}],
-            ['partial_coverage', {coverage: {enabled_sources: 3, failing_sources: 1}}],
-        ])('a failed ranked read keeps %s only until priorities change, then shows the error card with empty announcement (#624)', async (state, overrides) => {
+            ['no_matches', {}, null],
+            ['partial_coverage', {coverage: {enabled_sources: 3, failing_sources: 1}}, 4],
+        ])('a failed ranked read keeps %s only until priorities change, then shows the error card with empty announcement (#624)', async (state, overrides, revision) => {
             let failing = false;
             (global.fetch as jest.Mock).mockImplementation((url: string) => {
                 if (url.includes('/ranked/')) {
@@ -709,7 +709,9 @@ describe('JobMatchPanel', () => {
                 }
                 return Promise.resolve(jsonResponse(matchPayload(0, [])));
             });
-            setPrioritiesRevision(4);
+            // null is the usual state after a page load: nothing saved or undone in this tab yet.
+            if (revision !== null) setPrioritiesRevision(revision);
+            expect(getWorkspaceSnapshot().prioritiesRevision).toBe(revision);
             render(<JobMatchPanel/>);
             expect(await screen.findByTestId(`empty-state-${state}`)).toBeInTheDocument();
 
@@ -727,6 +729,49 @@ describe('JobMatchPanel', () => {
             expect(await screen.findByTestId('job-match-error')).toBeInTheDocument();
             expect(screen.queryByTestId(`empty-state-${state}`)).toBeNull();
             expect(screen.getByTestId('read-announcement')).toBeEmptyDOMElement();
+        });
+
+        test('a failed ranked read under a different status shows the error card, although the list was read before (#624)', async () => {
+            await renderPanel('no_matches');
+            expect(screen.getByTestId('empty-state-no_matches')).toBeInTheDocument();
+
+            // Same priorities as the successful read, so only the status differs.
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) return Promise.resolve(jsonResponse({}, 503));
+                if (url.includes('/status/')) {
+                    return Promise.resolve(jsonResponse(statusPayload('partial_coverage', {
+                        coverage: {enabled_sources: 3, failing_sources: 1},
+                    })));
+                }
+                return Promise.resolve(jsonResponse(matchPayload(0, [])));
+            });
+            fireEvent.click(screen.getByTestId('job-match-refresh'));
+
+            expect(await screen.findByTestId('job-match-error')).toBeInTheDocument();
+            expect(screen.queryByTestId('empty-state-no_matches')).toBeNull();
+            expect(screen.queryByTestId('empty-state-partial_coverage')).toBeNull();
+        });
+
+        test('a count-only view keeps its count when priorities change and the ranked read fails while status is ok (#624)', async () => {
+            let failing = false;
+            (global.fetch as jest.Mock).mockImplementation((url: string) => {
+                if (url.includes('/ranked/')) {
+                    return Promise.resolve(failing ? jsonResponse({}, 503) : jsonResponse(rankedPayload([], [])));
+                }
+                if (url.includes('/status/')) return Promise.resolve(jsonResponse(statusPayload('ok')));
+                return Promise.resolve(jsonResponse(matchPayload(3, [sampleJobMatch])));
+            });
+            render(<JobMatchPanel/>);
+            expect(await screen.findByText(/ready to review/i)).toBeInTheDocument();
+
+            failing = true;
+            act(() => {
+                setPrioritiesRevision((getWorkspaceSnapshot().prioritiesRevision ?? 0) + 1);
+            });
+
+            expect(await screen.findByTestId('refresh-failed-notice')).toBeInTheDocument();
+            expect(screen.getByTestId('job-match-panel')).toHaveTextContent('3 job matches ready to review');
+            expect(screen.queryByTestId('job-match-error')).toBeNull();
         });
 
         test('a count-only view moving to a prerequisite status on failed ranked read resets the stored count and revision (#624)', async () => {
@@ -813,6 +858,7 @@ describe('JobMatchPanel', () => {
             });
             expect(screen.getByTestId('empty-state-no_preferences')).toBeInTheDocument();
             expect(screen.queryByTestId('job-match-error')).toBeNull();
+            expect(screen.queryByTestId('refresh-failed-notice')).toBeNull();
         });
 
         test('a failed ranked read between prerequisite statuses moves focus to the heading when Refresh leaves (#624)', async () => {
