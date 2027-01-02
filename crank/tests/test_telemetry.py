@@ -1057,6 +1057,7 @@ class HostileAnswerTests(_FastExport, SimpleTestCase):
                 self.server.status = 200
                 # No ``crank_operation`` record is written again.
                 _wait_for(recovered)
+                self.assertEqual(exporter._broken, set())
                 self.server.status = 500
                 self.heartbeat()
                 _wait_for(lambda: exporter._failing)
@@ -1074,13 +1075,46 @@ class HostileAnswerTests(_FastExport, SimpleTestCase):
                 exporter = self.start()
                 # Well past the quiet spell that would end an outage.
                 until = time.monotonic() + 2.5
+                again = 0.0
                 while time.monotonic() < until:
-                    telemetry.emit("crank_operation", {"event_name": "x"})
+                    # Seldom enough that some passes hold only healthy records.
+                    if time.monotonic() >= again:
+                        telemetry.emit("crank_operation", {"event_name": "x"})
+                        again = time.monotonic() + 0.3
                     self.heartbeat()
                     time.sleep(0.02)
                 self.assertTrue(exporter._failing)
                 telemetry.stop()
         self.assertEqual(len(logs.records), 1, logs.output)
+
+    def test_a_quiet_spell_needs_a_delivery_and_forgets_the_broken_signal(self):
+        with mock.patch.object(telemetry, "INTERVAL_SECONDS", 60.0):
+            with mock.patch.object(telemetry, "PAUSE_SECONDS", 0.0):
+                with mock.patch.object(telemetry, "_warn") as warn:
+                    exporter = self.start()
+                    self.server.statuses = {"crank_operation": 500}
+                    telemetry.emit("crank_operation", {"event_name": "x"})
+                    exporter._flush()
+                    self.server.statuses = {}
+                    # As if the quiet spell had passed.
+                    exporter._paused_until -= telemetry.HEARTBEAT_SECONDS + 1
+                    # Nothing is queued, so nothing shows that export works.
+                    exporter._flush()
+                    self.assertTrue(exporter._failing)
+                    self.heartbeat()
+                    exporter._flush()
+                    self.assertFalse(exporter._failing)
+                    # Another signal's short outage ends at its next delivery.
+                    self.server.statuses = {"crank_app": 500}
+                    self.heartbeat()
+                    exporter._flush()
+                    self.assertTrue(exporter._failing)
+                    self.server.statuses = {}
+                    self.heartbeat()
+                    exporter._flush()
+                    self.assertFalse(exporter._failing)
+                    telemetry.stop()
+        self.assertEqual(warn.call_count, 4, warn.call_args_list)
 
     def test_a_signal_that_works_again_before_another_fails_has_recovered(self):
         with mock.patch.object(telemetry, "INTERVAL_SECONDS", 60.0):

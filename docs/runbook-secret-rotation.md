@@ -46,18 +46,8 @@ with the Secret missing or the value blank nothing is sent.
 
 ### Create the Secret
 
-Create it from a private file, never from a value on a command line.
-`sync.py token` writes such a file, readable only by you, and prints no secret
-(define `oo` as in the [OpenObserve runbook](./runbook-openobserve.md#purpose);
-token names cannot be reused):
-
-```sh
-oo token <new-name> --out "$HOME/oo-crank.env" &&
-  kubectl -n crank create secret generic crank-telemetry --from-env-file="$HOME/oo-crank.env" &&
-  shred -u "$HOME/oo-crank.env" &&
-  kubectl -n crank rollout restart deployment/crank &&
-  kubectl -n crank rollout status deployment/crank --timeout=300s
-```
+Follow [Switch crank on](./runbook-openobserve.md#4-switch-crank-on) in the
+OpenObserve runbook. It also covers switching on again after sending was stopped.
 
 ### Rotate the token
 
@@ -66,12 +56,13 @@ OpenObserve runbook. It replaces the Secret and disables the old token.
 
 ### Stop sending
 
-This needs no build. CronJob pods stop at their next run.
+This needs no build. CronJob pods stop at their next run. It is safe to paste
+again if it stopped part way.
 
 ```sh
-kubectl -n crank delete secret crank-telemetry &&
-  kubectl -n crank rollout restart deployment/crank &&
-  kubectl -n crank rollout status deployment/crank --timeout=300s
+k3s kubectl -n crank delete secret crank-telemetry --ignore-not-found &&
+  k3s kubectl -n crank rollout restart deployment/crank &&
+  k3s kubectl -n crank rollout status deployment/crank --timeout=300s
 ```
 
 ## Verification
@@ -80,3 +71,6 @@ After rotation, verify that:
 - `GET /healthz/ready/` returns 200.
 - A no-op agent run completes successfully.
 - No errors appear in New Relic logs related to authentication.
+- For the OpenObserve ingest token, telemetry still arrives: run the check in
+  [Rotate a token](./runbook-openobserve.md#rotate-a-token) before disabling the
+  old token. The checks above pass even when the token is rejected.

@@ -32,7 +32,8 @@ from typing import Any, Mapping
 
 ENDPOINT_VARIABLE = "OTEL_EXPORTER_OTLP_ENDPOINT"
 TOKEN_VARIABLE = "OPENOBSERVE_INGEST_TOKEN"
-# The name the ingestion token was created under.
+# The HTTP Basic user name. OpenObserve finds an ingestion token by its value and
+# organization, so a token created under another name (crank-2) works with it.
 TOKEN_NAME = "crank"
 
 TRACE_STREAM = "crank"
