@@ -61,8 +61,15 @@ PLACE_CASES = [
     ("US", "join  us", False),
     ("US", "join\u200b us", False),
     ("US", "join_us", False),
+    ("US", "Most of us are in Berlin", False),
+    ("US", "Many of us are in Berlin", False),
+    ("US", "about 7 of us work out of our Gran Canaria headquarters", False),
     ("US", "Join us-remote team", True),
+    # Upper-case "US" is the country, even after a word that takes the pronoun.
+    ("US", "Remote for US", True),
+    ("US", "Open to US residents", True),
     # After a word that takes no pronoun, "us" is the country.
+    ("US", "Sacramento us", True),
     ("US", "Anywhere in the us", True),
     ("US", "Remote us", True),
     ("US", "Austin TX us", True),
@@ -133,9 +140,12 @@ def test_several_saved_places_report_the_first_in_alphabetical_order():
     ("U.S.A.", "U.S.A.", "us"),
     ("United States of America", "Remote (US)", "us"),
     ("United States", "Boston, United States", "us"),
-    ("Boston, U.S.", "Boston, United States", "boston US"),
-    ("New York, USA", "New York, United States", "new york US"),
-    ("U.S. Virgin Islands", "U.S. Virgin Islands", "US virgin islands"),
+    ("Boston, U.S.", "Boston, United States", "Boston US"),
+    ("New York, USA", "New York, United States", "New York US"),
+    ("U.S. Virgin Islands", "U.S. Virgin Islands", "US Virgin Islands"),
+    ("Remote, USA", "Remote, United States", "Remote US"),
+    ("Eastern US", "Eastern United States", "Eastern US"),
+    ("Winston-Salem, USA", "Winston-Salem, United States", "Winston-Salem US"),
     ("Boston", "Boston, US", "boston"),
     ("America", "United States of America", "america"),
 ])
@@ -145,6 +155,11 @@ def test_the_name_a_matched_place_is_reported_as(saved, place, name):
     )
     outcomes = evaluate_requirements(listing(location_text=place), criteria)
     assert [o.observed for o in outcomes] == [name, name]
+
+
+def test_a_place_that_is_not_a_us_spelling_is_reported_as_the_saved_value():
+    # Asked directly: project_criteria drops punctuation before this point.
+    assert places_in("Washington, D.C.", ["washington, d.c."]) == ["washington, d.c."]
 
 
 def test_two_saved_spellings_of_one_place_are_reported_once():

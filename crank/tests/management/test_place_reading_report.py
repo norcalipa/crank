@@ -159,6 +159,45 @@ class PlaceReadingReportTests(TestCase):
         assert values["listings_with_changed_place_result"] == "2"
         assert values["readers_with_changed_listing_result"] == "2"
 
+    def test_a_region_change_is_seen_when_the_countries_and_regions_together_match(self):
+        # The country "US" matches the place under both rules, so only the
+        # saved regions on their own show that "Goa" no longer does.
+        plain = company("Plain")
+        source = JobSourceCatalog.objects.create(
+            name="Synthetic", adapter_key="synthetic.v1", base_url="https://jobs.example.test", enabled=True
+        )
+        job(source, "goalpara", plain, "Goalpara, US")
+        reader("both", countries=["US"], regions=["Goa"])
+        values = counts(run())
+        assert values["listings_with_changed_place_result"] == "1"
+        assert values["readers_with_changed_listing_result"] == "1"
+
+    def test_a_listing_country_change_is_seen_when_the_company_fact_reads_the_same(self):
+        # The country check reads the fact "Boston", unchanged; the geography
+        # score reads the listing's "Brussels" against the saved country.
+        boston = company("Boston", "Boston")
+        source = JobSourceCatalog.objects.create(
+            name="Synthetic", adapter_key="synthetic.v1", base_url="https://jobs.example.test", enabled=True
+        )
+        job(source, "brussels", boston, "Brussels")
+        reader("country", countries=["US"])
+        values = counts(run())
+        assert values["companies_with_changed_country_result"] == "0"
+        assert values["listings_with_changed_place_result"] == "1"
+        assert values["readers_with_changed_listing_result"] == "1"
+
+    def test_each_reader_of_a_group_is_counted_for_a_changed_listing(self):
+        plain = company("Plain")
+        source = JobSourceCatalog.objects.create(
+            name="Synthetic", adapter_key="synthetic.v1", base_url="https://jobs.example.test", enabled=True
+        )
+        job(source, "goalpara", plain, "Goalpara")
+        for number in range(3):
+            reader(f"region-{number}", regions=["Goa"])
+        values = counts(run())
+        assert values["listings_with_changed_place_result"] == "1"
+        assert values["readers_with_changed_listing_result"] == "3"
+
     def test_readers_with_the_same_places_are_each_counted_and_compared_once(self):
         company("One", "Brussels")
         company("Two", "Brussels")

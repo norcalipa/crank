@@ -352,13 +352,13 @@ def _contains_token(haystack: str, term: str) -> bool:
 
 # "us" in lower or title case is the pronoun ("join us", "work for us") only after
 # a word that takes one: the verbs and prepositions that precede it in English
-# prose. After any other word ("the us", "Remote us", "Austin TX us") it is the
+# prose ("most of us"). After any other word ("the us", "Remote us", "Austin TX us") it is the
 # country, as are "US", "Remote, us" and "us-remote".
 _PRONOUN_US = re.compile(
     r"\b((?i:about|allow|allowed|allowing|allows|ask|asked|asks|at|bring|brings|call|choose|chose|contact|"
     r"email|enable|enabled|enables|enabling|follow|following|for|force|forced|forces|from|gave|get|gets|"
     r"give|given|gives|giving|help|helped|helping|helps|join|joined|joining|joins|let|lets|like|likes|"
-    r"make|makes|making|meet|notify|reach|require|required|requires|see|send|sending|sends|show|shows|"
+    r"make|makes|making|meet|notify|of|reach|require|required|requires|see|send|sending|sends|show|shows|"
     r"support|supporting|supports|tell|telling|tells|to|told|visit|want|wants|with))"
     r" (?:us|Us)(?![\w-])"
 )
@@ -369,6 +369,8 @@ _OTHER_US_NAMES = re.compile(
     r"|(?:(?<=\bvirgin islands )|(?<=\bvirgin islands of the ))(?:united states|u s|usa|us)$"
 )
 _US_SPELLINGS = re.compile(r"\b(?:united states of america|united states|u s a|usa|u s)\b")
+_US_WORD = re.compile(r"\bus\b")
+_US_WORD_TITLED = re.compile(r"\bUs\b")
 
 
 def _place_forms(normalized: str) -> tuple[str, str]:
@@ -403,14 +405,17 @@ def _saved_forms(item: str) -> tuple[re.Pattern[str] | None, re.Pattern[str] | N
 def _place_name(item: str, normalized: str) -> str:
     """How a matched saved place is reported, so that no screen prints "U S".
 
-    A US spelling is "us", which both screens print as "US"; one inside a longer
-    place ("Boston, U.S.") is written "US". Any other place is the saved value.
+    A US spelling is "us", which both screens print as "US". A longer place that
+    holds one ("Boston, U.S.", "Eastern US") is title-cased with "US", because
+    neither screen re-cases every such name. Any other place is the saved value.
     """
     if _US_SPELLINGS.fullmatch(normalized) or normalized == "us":
         return "us"
-    if not _US_SPELLINGS.search(normalized):
+    folded = _US_SPELLINGS.sub("us", normalized)
+    if not _US_WORD.search(folded):
         return item
-    return re.sub(r"\bus\b", "US", _US_SPELLINGS.sub("us", normalized))
+    titled = re.sub(r"(^|[\s-])(\S)", lambda m: m[1] + m[2].upper(), folded)
+    return _US_WORD_TITLED.sub("US", titled)
 
 
 def places_in(place: Any, saved: Iterable[str]) -> list[str]:
