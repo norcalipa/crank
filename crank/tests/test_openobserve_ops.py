@@ -605,18 +605,26 @@ def _runbook_blocks():
 
 
 def _block(*marks):
-    found = [b for b in _runbook_blocks() if all(mark in b for mark in marks)]
+    # A mark that starts with a newline matches only an unindented line.
+    found = [b for b in _runbook_blocks() if all(mark in f"\n{b}" for mark in marks)]
     assert len(found) == 1, (marks, len(found))
     return found[0]
 
 
-#: The five blocks that delete or apply something after a step that can fail.
+#: The six chained blocks that delete or apply something after a step that can fail.
 RUNBOOK_CHAINS = {
     "first tokens": ('oo token crank --out "$HOME/oo-crank.env" &&', "oo token vitals"),
     "sidecar token": ("oo token vitals-2",),
     "crank token": ("oo token crank-2",),
     "upgrade": ("git switch main", "scale deployment/openobserve"),
     "go back": ("D=DATE C=COMMIT",),
+    "switch on": ("\nk3s kubectl -n crank create secret generic crank-telemetry",),
+}
+#: The two openobserve-root blocks. They shred the typed file whatever happened,
+#: so they act on the saved exit status instead of stopping at the failed step.
+ADMIN_SECRET_BLOCKS = {
+    "first install": ("create namespace observability",),
+    "replace": ("{\numask 077",),
 }
 _DESTRUCTIVE = re.compile(r"\b(delete|apply|create|restart|scale|mv|cp|shred)\b")
 
@@ -625,6 +633,7 @@ _STUB = """#!/bin/sh
 line="$(basename "$0") $*"
 echo "$line" >> "$CALLS"
 if [ "$(wc -l < "$CALLS")" -eq "$FAIL_AT" ]; then exit 1; fi
+case "$line" in "editor "*) echo typed > "$1" ;; esac
 case "$line" in *" get pods "*-o\\ name*) printf '%s' "$PODS" ;; esac
 """
 
@@ -635,7 +644,7 @@ class RunbookBlockTests(SimpleTestCase):
             calls = Path(folder) / "calls"
             calls.touch()
             # ``sudo`` is only recorded, so nothing it would run is run.
-            for name in ("k3s", "sudo", "git", "shred", "stub-oo"):
+            for name in ("k3s", "sudo", "git", "shred", "stub-oo", "editor"):
                 stub = Path(folder) / name
                 stub.write_text(_STUB)
                 stub.chmod(0o700)
@@ -647,6 +656,8 @@ class RunbookBlockTests(SimpleTestCase):
                     "CALLS": str(calls),
                     "FAIL_AT": str(fail_at),
                     "PODS": pods,
+                    "EDITOR": "editor",
+                    "TMPDIR": folder,
                 },
                 capture_output=True,
                 timeout=30,
@@ -669,6 +680,26 @@ class RunbookBlockTests(SimpleTestCase):
                     self.assertEqual(
                         [c for c in after if _DESTRUCTIVE.search(c)], []
                     )
+
+    def test_a_failed_admin_secret_step_applies_and_restarts_nothing(self):
+        acting = re.compile(r" (apply -f|rollout restart) ")
+        for label, marks in ADMIN_SECRET_BLOCKS.items():
+            block = _block(*marks)
+            complete = self.run_block(block)
+            self.assertTrue(any(acting.search(call) for call in complete), label)
+            steps = [
+                (step, call)
+                for step, call in enumerate(complete, start=1)
+                if call.startswith("editor ") or " secret " in call
+            ]
+            self.assertEqual(len(steps), 3, steps)
+            for step, call in steps:
+                with self.subTest(block=label, failed=call):
+                    after = self.run_block(block, fail_at=step)[step:]
+                    self.assertEqual(
+                        [c for c in after if acting.search(c) or " secret " in c], []
+                    )
+                    self.assertTrue(any(c.startswith("shred -u ") for c in after), after)
 
     def test_a_pod_still_running_stops_the_upgrade_and_the_way_back(self):
         for label in ("upgrade", "go back"):

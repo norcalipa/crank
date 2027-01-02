@@ -550,7 +550,8 @@ def _matches(where: str, attributes: dict) -> bool:
         elif rest.startswith("= '"):
             ok = attributes.get(key) == rest[3:-1]
         elif rest.startswith("!= '"):
-            ok = attributes.get(key) != rest[4:-1]
+            # As in SQL, a missing field is neither equal nor unequal.
+            ok = attributes.get(key) not in (None, rest[4:-1])
         elif rest in ("= false", "= true"):
             ok = attributes.get(key) is (rest == "= true")
         elif rest.startswith("> "):
@@ -1420,6 +1421,11 @@ class ReleaseGateTelemetryTests(TestCase):
     def test_filter_evaluator_rejects_clauses_it_does_not_know(self):
         with self.assertRaises(AssertionError):
             _matches("state LIKE 'x%'", {})
+
+    def test_a_missing_field_is_not_unequal(self):
+        self.assertFalse(_matches("state != 'x'", {}))
+        self.assertTrue(_matches("state != 'x'", {"state": "y"}))
+        self.assertFalse(_matches("state != 'x'", {"state": "x"}))
 
     def test_literal_parser_reads_equals_not_equals_and_in(self):
         self.assertEqual(

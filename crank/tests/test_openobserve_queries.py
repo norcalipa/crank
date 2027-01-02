@@ -105,18 +105,19 @@ def unknown_name_problems(document: dict) -> list:
     for _, name, query, _ in _queries(document):
         bare = re.sub(r"'[^']*'", "''", query)
         stream = re.search(r"\bFROM (\w+)", bare).group(1)
-        known = (
-            _SQL_WORDS
-            | {"_timestamp", stream}
-            | {field for field in _STREAMS.get(stream, {})}
-            | {alias.lower() for alias in re.findall(r"\bAS (\w+)", bare)}
-        )
+        known = _SQL_WORDS | {"_timestamp", stream} | set(_STREAMS.get(stream, {}))
+        aliases = {alias.lower() for alias in re.findall(r"\bAS (\w+)", bare)}
+        # Naming a column's alias does not name the column, and an alias stands
+        # for its column only from GROUP BY or ORDER BY on.
+        unaliased = re.sub(r"\bAS \w+", "", bare)
+        head, *tail = re.split(r"\b((?:GROUP|ORDER) BY)\b", unaliased, maxsplit=1)
         if stream not in _STREAMS:
             problems.append(f"{name}: stream {stream}")
         problems += [
             f"{name}: {word}"
-            for word in re.findall(r"\b[a-z_]\w*\b", bare.lower())
-            if word not in known
+            for text, allowed in ((head, known), ("".join(tail), known | aliases))
+            for word in re.findall(r"\b[a-z_]\w*\b", text.lower())
+            if word not in allowed
         ]
     return problems
 
@@ -155,6 +156,21 @@ class QueryRuleTests(SimpleTestCase):
             with self.subTest(new=new):
                 self.assertTrue(unknown_name_problems(document))
 
+    def test_an_alias_does_not_make_its_column_known(self):
+        for query, unknown in (
+            ("SELECT item_failed AS item_failed FROM crank_operation", ["item_failed"]),
+            ("SELECT sum(item_failed) AS item_failed FROM crank_operation ORDER BY item_failed", ["item_failed"]),
+            ("SELECT count(*) AS total FROM crank_operation WHERE total > 1", ["total"]),
+            ("SELECT stage AS phase, count(*) AS total FROM crank_operation GROUP BY phase ORDER BY total", []),
+        ):
+            document = copy.deepcopy(_document())
+            document["widgets"][0]["sql"] = query
+            name = document["widgets"][0]["name"]
+            with self.subTest(query=query):
+                self.assertEqual(
+                    unknown_name_problems(document), [f"{name}: {word}" for word in unknown]
+                )
+
     def test_no_query_sums_a_boolean(self):
         self.assertIn("deadline_reached", BOOLEAN_FIELDS)
         self.assertEqual(boolean_sum_problems(_document()), [])
@@ -190,6 +206,12 @@ class ApplicationAlertTests(SimpleTestCase):
                 self.assertEqual(body["stream_name"], "crank_operation")
                 self.assertEqual(body["trigger_condition"]["period"], period)
                 self.assertEqual(body["destinations"], ["owner"])
+
+    def test_a_healthy_alert_leaves_no_gap_as_long_as_its_window(self):
+        # The quiet rule in docs/monitoring.md allows no longer gap than that.
+        for alert in _document()["alerts"]:
+            with self.subTest(alert=alert["name"]):
+                self.assertGreater(sync.window_minutes(alert["window"]), sync.FREQUENCY_MINUTES)
 
     def test_only_the_success_alert_starts_switched_off(self):
         self.assertEqual(

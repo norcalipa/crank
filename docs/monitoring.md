@@ -271,9 +271,9 @@ it for each named alert from one hour before the window starts to its end:
   alert was open. `notify_failed` is such a row: it fired and was not
   delivered. Count that alert.
 - If no named alert was open, the value is 0 only when every named alert has
-  `normal` rows across the whole window with no gap longer than an hour (the
-  silence after a firing). A missing or disabled alert, a check that failed or
-  was skipped, or a gap makes it **no value**.
+  `normal` rows across the whole window with no gap longer than that alert's
+  own `window` under `alerts:`. A missing or disabled alert, a check that failed
+  or was skipped, or a gap makes it **no value**.
 
 **What a query answers when there is nothing to read.** "Nothing" is an empty
 `crank_operation` stream, or events that lack the field. A `count` answers 0.
@@ -281,6 +281,10 @@ A `sum`, `max`, percentile, `last_value`, or a ratio whose denominator is 0
 answers no value (an empty result). A query that fails, for example because the
 stream or a column does not exist, also answers no value: run `sync.py apply`,
 which creates both. No value never passes.
+
+A number that arrives as text turns its whole column into text, and `max` then
+compares alphabetically. A gate has no value while `sync.py check` reports a
+stream difference.
 
 | Gate | Value with nothing to read | Sample with nothing to read | An event that lacks a field | Outcome with nothing to read |
 |---|---|---|---|---|
