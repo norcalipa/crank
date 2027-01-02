@@ -10,6 +10,7 @@ import html
 import re
 from pathlib import Path
 
+from django.contrib.auth.models import User
 from django.test import TestCase, Client, override_settings
 from django.urls import resolve, reverse
 from django.utils.html import strip_tags
@@ -227,6 +228,13 @@ class DocumentationLinkCheckTests(TestCase):
         self.assertIn("runbook-diagnosis-recovery.md", content)
 
 
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        }
+    }
+)
 class ResetExportDeleteCopyTests(TestCase):
     """Help and Privacy describe what reset, export and delete really do (#488)."""
 
@@ -282,7 +290,7 @@ class ResetExportDeleteCopyTests(TestCase):
                 text = self._text(self._page(name)).lower()
                 self.assertNotRegex(text, r"conversations?/[^ ]*/reset/")
                 self.assertNotRegex(
-                    text, r"conversation reset|reset (a|your|the) conversation"
+                    text, r"conversation reset|reset(s|ting)? (a|your|the|this) (conversation|chat)"
                 )
         # Inside the reset instructions, a conversation is mentioned only to
         # say that a new one keeps the priorities.
@@ -296,6 +304,15 @@ class ResetExportDeleteCopyTests(TestCase):
     def test_privacy_api_paths_and_methods_match_the_handlers(self):
         content = html.unescape(self._page("privacy"))
         documented = re.findall(r"(GET|POST|DELETE) (/api/agent/(?:<conversation_id>|[^<\s])+)", content)
+        # Ask each handler too. Signed-out requests redirect before the
+        # method check, so sign in first.
+        self.client.force_login(User.objects.create_user("reader"))
+        for method, path in documented:
+            with self.subTest(method=method, path=path):
+                response = self.client.generic(
+                    method, path.replace("<conversation_id>", "1")
+                )
+                self.assertNotEqual(response.status_code, 405)
         self.assertEqual(
             {
                 (method, resolve(path.replace("<conversation_id>", "1")).url_name)
@@ -308,3 +325,25 @@ class ResetExportDeleteCopyTests(TestCase):
                 ("POST", "agent-conversation-delete"),
             },
         )
+
+    def test_both_pages_name_the_menu_items_for_export_and_delete(self):
+        for name in ("privacy", "help"):
+            with self.subTest(page=name):
+                text = self._text(self._page(name))
+                for label in ("Export conversation", "Delete conversation…"):
+                    self.assertIn(
+                        "open More in the assistant and choose " + label, text
+                    )
+
+    def test_both_pages_say_only_the_current_conversation_exports(self):
+        for name in ("privacy", "help"):
+            with self.subTest(page=name):
+                self.assertIn(
+                    "can no longer be exported", self._text(self._page(name))
+                )
+
+    def test_privacy_says_what_the_api_requests_need(self):
+        section = self._text(self._reset_sections()["privacy"])
+        self.assertIn("JSON body with expected_revision", section)
+        self.assertIn("GET /api/agent/preferences/ returns as revision", section)
+        self.assertIn("CSRF token in the X-CSRFToken header", section)

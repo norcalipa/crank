@@ -72,19 +72,19 @@
     <p>Recommendations use deterministic filtering of your structured preferences against organization scores and job listings. The LLM may explain why a result matches, but it is never the sole filter or ranking mechanism. Recommendations always reference organization IDs returned by server-side queries.</p>
 
     <h2>Export Your Data</h2>
-    <p>Use the conversation export API to download your conversation data:</p>
+    <p>On the <a href="/chat/">Job Search</a> page, open <strong>More</strong> in the assistant and choose <strong>Export conversation</strong> to download your current conversation's messages in a structured format. Only your current conversation can be exported: once you start a new one, the earlier conversation can no longer be exported.</p>
+    <p>You can also use the conversation export API. You must be authenticated and own the conversation:</p>
     <pre><code>GET /api/agent/conversations/&lt;conversation_id&gt;/export/</code></pre>
-    <p>This returns your conversation messages in a structured format. You must be authenticated and own the conversation. Only your current conversation can be exported: once you start a new one, the earlier conversation can no longer be exported.</p>
 
     <h2>Reset Preferences</h2>
     <p>Reset your preferences (your saved priorities) to defaults with the <strong>Reset priorities</strong> button on the <a href="/chat/">Job Search</a> page. On a phone, tap <strong>Your priorities</strong> at the top of the assistant to show the button. You can also use the preferences reset API:</p>
     <pre><code>POST /api/agent/preferences/reset/</code></pre>
-    <p>This clears your stored preferences back to the default empty document. The request must include the current revision number as <code>expected_revision</code>, which <code>GET /api/agent/preferences/</code> returns.</p>
+    <p>This clears your stored preferences back to the default empty document. The API request needs a JSON body with <code>expected_revision</code> set to your current revision number, which <code>GET /api/agent/preferences/</code> returns as <code>revision</code>. It must also include the site's CSRF token in the <code>X-CSRFToken</code> header.</p>
     <p>Starting a new conversation does not reset your preferences. Your saved priorities are kept.</p>
 
     <h2>Delete Your Data</h2>
     <ul>
-        <li><strong>Delete a conversation:</strong> <code>POST /api/agent/conversations/&lt;conversation_id&gt;/delete/</code></li>
+        <li><strong>Delete a conversation:</strong> On the <a href="/chat/">Job Search</a> page, open <strong>More</strong> in the assistant and choose <strong>Delete conversation…</strong> to delete your current conversation. You can also send <code>POST /api/agent/conversations/&lt;conversation_id&gt;/delete/</code> with the site's CSRF token in the <code>X-CSRFToken</code> header.</li>
         <li><strong>Delete all data:</strong> Account deletion cascades to all preferences, conversations, matches, and your company requests and correction submissions. An accepted correction's value and link are already part of the public company record and are not removed.</li>
     </ul>
 
