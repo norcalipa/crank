@@ -23,6 +23,13 @@ DATABASES = {
 }
 
 CORS_ORIGIN_ALLOW_ALL = True
+CORS_ALLOWED_ORIGINS = [
+    "http://local.crank.fyi",
+    "http://local.crank.fyi:8000",
+]
+CSRF_TRUSTED_ORIGINS = [
+    "http://local.crank.fyi",
+]
 ALLOWED_HOSTS = ['*']
 LOGGING = {
     'version': 1,
