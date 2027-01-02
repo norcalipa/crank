@@ -25,7 +25,8 @@ from crank.models import (
     PublicationEvent,
     UserPreference,
 )
-from crank.services import agent_runs, match_recompute, source_freshness
+from crank.services import agent_runs, job_pipeline, match_recompute, source_freshness
+from crank.services.account_deletion import delete_account
 from crank.services.job_ingest import SKIP_OVERLAP, JobSourceIngestion
 from crank.services import publication
 from crank.services.job_pipeline import (
@@ -655,6 +656,25 @@ class JobPipelineServiceTests(TestCase):
         self.assertTrue(counts["deadline_reached"])
         ingest.assert_not_called()
         matcher.assert_not_called()
+
+    def test_only_reader_deleted_midway_ends_without_an_error(self):
+        """Issue #654: the run listed the reader, then the account went."""
+        preference = self.preference("leaver")
+
+        real = job_pipeline._eligible_preferences
+
+        def _list_then_delete():
+            listed = real()
+            delete_account(preference.user_id)
+            return listed
+
+        with patch.object(
+            job_pipeline, "_eligible_preferences", _list_then_delete
+        ), patch("crank.services.job_pipeline.agent_runs.record_agent_event"):
+            counts = run_job_pipeline(self.run)
+        self.assertEqual(counts["users_total"], 1)
+        self.assertEqual(counts["users_succeeded"], 1)
+        self.assertEqual(counts["users_failed"], 0)
 
     def test_resolution_helpers_isolate_and_persist(self):
         listing = SimpleNamespace(

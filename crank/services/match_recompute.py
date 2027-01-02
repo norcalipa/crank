@@ -118,6 +118,14 @@ def publication_lag_seconds(previous, current, now=None):
     return max(0, int(((now or timezone.now()) - created).total_seconds()))
 
 
+def _account_gone(user_id):
+    """Whether the account was deleted under a recompute that then failed."""
+    try:
+        return not get_user_model().objects.filter(pk=user_id).exists()
+    except Exception:  # noqa: BLE001 - unknown stays a failure
+        return False
+
+
 def recompute_user(user_or_id, *, reason, config=DEFAULT_CONFIG, force=False, max_listings=None):
     """Run one snapshot -> compute -> publish cycle for one user.
 
@@ -133,14 +141,17 @@ def recompute_user(user_or_id, *, reason, config=DEFAULT_CONFIG, force=False, ma
     (the hook, the pipeline, the drain) can log and move on without
     depending on this succeeding.
     """
-    if isinstance(user_or_id, int):
-        User = get_user_model()
-        try:
-            user = User.objects.get(pk=user_or_id)
-        except User.DoesNotExist:
-            return RecomputeOutcome(status=RecomputeStatus.USER_GONE)
-    else:
-        user = user_or_id
+    User = get_user_model()
+    # Read again even when given an object: the account may have been deleted
+    # since the caller listed it.
+    user_id = user_or_id if isinstance(user_or_id, int) else user_or_id.pk
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        return RecomputeOutcome(status=RecomputeStatus.USER_GONE)
+    except Exception:  # noqa: BLE001 - recompute must never raise into callers
+        logger.exception("match recompute failed: user_id=%s reason=%s", user_id, reason)
+        return RecomputeOutcome(status=RecomputeStatus.FAILED)
 
     try:
         snapshot_or_outcome = open_snapshot(
@@ -163,6 +174,10 @@ def recompute_user(user_or_id, *, reason, config=DEFAULT_CONFIG, force=False, ma
         )
         outcome = publish(snapshot, ranked)
         status = _OUTCOME_MAP[outcome]
+        # publish() catches its own errors, a lock conflict with the account's
+        # deletion among them.
+        if status == RecomputeStatus.FAILED and _account_gone(user_id):
+            status = RecomputeStatus.USER_GONE
         persisted = 0
         lag = None
         if status == RecomputeStatus.PUBLISHED:
@@ -186,10 +201,10 @@ def recompute_user(user_or_id, *, reason, config=DEFAULT_CONFIG, force=False, ma
             publication_lag_seconds=lag,
         )
     except Exception:  # noqa: BLE001 - recompute must never raise into callers
+        if _account_gone(user_id):
+            return RecomputeOutcome(status=RecomputeStatus.USER_GONE)
         logger.exception(
-            "match recompute failed: user_id=%s reason=%s",
-            getattr(user, "pk", user_or_id),
-            reason,
+            "match recompute failed: user_id=%s reason=%s", user_id, reason
         )
         return RecomputeOutcome(status=RecomputeStatus.FAILED)
 

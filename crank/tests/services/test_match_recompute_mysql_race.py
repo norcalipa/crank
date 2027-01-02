@@ -33,6 +33,10 @@ per thread):
    the publish's transaction commits, proving the two are serialized
    rather than racing to read a half-updated row.
 
+6. **Account deletion vs. publish and priorities writes (issue #654).**
+   :func:`crank.services.account_deletion.delete_account` locks the rows a
+   writer holds before the account row, so neither side deadlocks.
+
 The default suite runs SQLite, where a second writer connection would
 deadlock at the file level rather than exercise ``select_for_update``
 ordering, so this module skips there — patterned on
@@ -58,16 +62,20 @@ skips on non-MySQL backends.
 """
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from unittest import skipUnless
+from types import SimpleNamespace
+from unittest import mock, skipUnless
 
+from django.contrib import admin
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connection, connections, transaction
-from django.test import TransactionTestCase, override_settings
+from django.test import RequestFactory, TransactionTestCase, override_settings
 from django.utils import timezone
 
+from crank.admin import CompanyCorrectionAdmin
 from crank.agents.jobs.match_persist import (
     PublishOutcome,
     ensure_match_result_state,
@@ -76,11 +84,17 @@ from crank.agents.jobs.match_persist import (
 )
 from crank.agents.jobs.matching import rank_listings
 from crank.agents.jobs.ranking_config import DEFAULT_CONFIG, RankingConfig
+from crank.models.company_correction import CompanyCorrection
+from crank.models.company_profile import CompanyFieldEvidence
 from crank.models.job import JobListing, JobSourceCatalog
 from crank.models.job_match import JobMatch, MatchResultState
+from crank.models.job_search import JobSearchConversation, JobSearchMessage
+from crank.models.monitoring import OperationalChangeAudit
 from crank.models.organization import Organization
-from crank.models.preference import UserPreference
+from crank.models.preference import UserPreference, UserPreferenceAudit
+from crank.services.account_deletion import delete_account
 from crank.services.match_recompute import RecomputeStatus, recompute_user
+from crank.services.preferences import apply_patch_to_user
 
 
 def make_listing(source, organization, *, title="Engineer"):
@@ -419,6 +433,182 @@ class MySqlRecomputeRaceTests(TransactionTestCase):
         # released the row lock at commit, so it must have waited for
         # roughly the sleep duration rather than reading a half-updated row.
         self.assertGreaterEqual(elapsed, 0.3)
+
+    def _delete_against(self, hold, then_write):
+        """Run ``delete_account`` while a writer holds one of the reader's rows.
+
+        ``hold`` takes the writer's row lock; ``then_write`` adds a row that
+        points at the account, once the delete has had time to block.
+        """
+        user_id = self.user.pk
+        held = threading.Event()
+
+        def _writer():
+            try:
+                with transaction.atomic():
+                    hold()
+                    held.set()
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT SLEEP(0.5)")
+                    outcome = then_write()
+                return ("ok", outcome)
+            except Exception as exc:  # noqa: BLE001 - surfaced via the result
+                held.set()
+                return ("error", exc)
+            finally:
+                connections.close_all()
+
+        def _delete():
+            try:
+                self.assertTrue(held.wait(timeout=30))
+                delete_account(user_id)
+                return ("ok", None)
+            except Exception as exc:  # noqa: BLE001 - surfaced via the result
+                return ("error", exc)
+            finally:
+                connections.close_all()
+
+        results = self._run_pair(_writer, _delete)
+        self.assertFalse(User.objects.filter(pk=user_id).exists())
+        self.assertFalse(JobMatch.objects.filter(user_id=user_id).exists())
+        self.assertFalse(UserPreference.objects.filter(user_id=user_id).exists())
+        self.assertFalse(UserPreferenceAudit.objects.filter(user_id=user_id).exists())
+        return results[0][1]
+
+    def test_delete_account_waits_for_an_in_flight_match_publish(self):
+        snapshot, ranked = self._snapshot_and_ranked()
+        user_id = self.user.pk
+
+        outcome = self._delete_against(
+            lambda: MatchResultState.objects.select_for_update().get(user_id=user_id),
+            lambda: publish(snapshot, ranked),
+        )
+
+        self.assertEqual(outcome, PublishOutcome.PUBLISHED)
+
+    def test_delete_account_waits_for_a_priorities_save(self):
+        outcome = self._delete_against(
+            lambda: UserPreference.objects.select_for_update().get(user=self.user),
+            lambda: apply_patch_to_user(self.user, {"set": {"notes": "remote"}}),
+        )
+
+        self.assertTrue(outcome["changed"])
+
+    def test_delete_account_waits_for_an_assistant_turn(self):
+        """A turn claims its conversation and then adds its messages."""
+        chat = JobSearchConversation.objects.create(owner=self.user)
+
+        self._delete_against(
+            lambda: JobSearchConversation.objects.filter(pk=chat.pk).update(
+                active=True
+            ),
+            lambda: JobSearchMessage.objects.create(
+                conversation=chat, role="assistant", content="reply"
+            ),
+        )
+
+        self.assertFalse(
+            JobSearchMessage.objects.filter(conversation_id=chat.pk).exists()
+        )
+
+    def _correction(self):
+        staff = User.objects.create_user("moderator", is_staff=True)
+        correction = CompanyCorrection.objects.create(
+            requester=self.user,
+            organization=self.organization,
+            field_key=CompanyFieldEvidence.FieldKey.RTO_POLICY,
+            proposed_value="Remote",
+            evidence_url="https://corrections.example.org/proof",
+            idempotency_key=uuid.uuid4(),
+        )
+        correction.admin_note = "ask the reader"
+        request = RequestFactory().post("/")
+        request.user = staff
+        model_admin = CompanyCorrectionAdmin(CompanyCorrection, admin.site)
+        form = SimpleNamespace(changed_data=["admin_note"])
+
+        def _save():
+            model_admin.save_model(request, correction, form, change=True)
+
+        return model_admin, _save
+
+    def _assert_note_blanked(self):
+        note = OperationalChangeAudit.objects.get(action="note")
+        self.assertEqual(note.new_value, {"admin_note": ""})
+
+    def test_delete_account_blanks_a_note_saved_while_it_runs(self):
+        model_admin, save = self._correction()
+        saved = threading.Event()
+        real_audit = model_admin._audit
+
+        def _slow_audit(*args):
+            # The correction row is updated and locked; the note is not yet in.
+            saved.set()
+            time.sleep(0.5)
+            real_audit(*args)
+
+        def _staff():
+            try:
+                with mock.patch.object(model_admin, "_audit", _slow_audit):
+                    save()
+                return ("ok", None)
+            except Exception as exc:  # noqa: BLE001 - surfaced via the result
+                saved.set()
+                return ("error", exc)
+            finally:
+                connections.close_all()
+
+        def _delete():
+            try:
+                self.assertTrue(saved.wait(timeout=30))
+                delete_account(self.user.pk)
+                return ("ok", None)
+            except Exception as exc:  # noqa: BLE001 - surfaced via the result
+                return ("error", exc)
+            finally:
+                connections.close_all()
+
+        self._run_pair(_staff, _delete)
+        self._assert_note_blanked()
+
+    def test_publish_behind_a_delete_account_reports_user_gone(self):
+        from crank.services import account_deletion
+
+        snapshot, ranked = self._snapshot_and_ranked()
+        user_id = self.user.pk
+        locked = threading.Event()
+        real_anonymise = account_deletion._anonymise_admin_log
+
+        def _slow_anonymise(user):
+            locked.set()
+            time.sleep(0.5)
+            real_anonymise(user)
+
+        def _delete():
+            try:
+                with mock.patch.object(
+                    account_deletion, "_anonymise_admin_log", _slow_anonymise
+                ):
+                    delete_account(user_id)
+                return ("ok", None)
+            except Exception as exc:  # noqa: BLE001 - surfaced via the result
+                locked.set()
+                return ("error", exc)
+            finally:
+                connections.close_all()
+
+        def _publish():
+            try:
+                self.assertTrue(locked.wait(timeout=30))
+                return ("ok", publish(snapshot, ranked))
+            except Exception as exc:  # noqa: BLE001 - surfaced via the result
+                return ("error", exc)
+            finally:
+                connections.close_all()
+
+        results = self._run_pair(_delete, _publish)
+        self.assertEqual(results[1][1], PublishOutcome.USER_GONE)
+        self.assertFalse(User.objects.filter(pk=user_id).exists())
 
     def _run_locked_load_current_blocks_publish(self, *, outer_atomic):
         """The reader holds the state lock mid-materialization (the fail-closed

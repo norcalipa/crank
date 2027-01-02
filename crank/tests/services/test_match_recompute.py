@@ -6,6 +6,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.db import IntegrityError
 from django.db.models import F
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -339,6 +340,91 @@ class LifecycleTests(TestCase):
         self.assertEqual(counts["stale_discarded"], 1)
         self.assertEqual(counts["users_failed"], 1)
         self.assertEqual(counts["users_succeeded"], 2)
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class DeletedAccountRecomputeTests(TestCase):
+    """Issue #654: an account can be deleted after a caller listed it."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("owner", password="secret")
+        UserPreference.objects.create(user=self.user, revision=0)
+
+    def test_object_whose_row_is_gone_reports_user_gone(self):
+        held = User.objects.get(pk=self.user.pk)
+        self.user.delete()
+        with patch("crank.services.match_recompute.open_snapshot") as snapshot:
+            outcome = recompute_user(held, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.USER_GONE)
+        snapshot.assert_not_called()
+
+    def test_deleted_during_the_run_reports_user_gone(self):
+        def _delete_then_fail(user, **kwargs):
+            # What MySQL does when the account goes before the state row is
+            # added: the foreign key refuses the insert.
+            User.objects.filter(pk=user.pk).delete()
+            raise IntegrityError("foreign key constraint fails")
+
+        with patch(
+            "crank.services.match_recompute.open_snapshot", _delete_then_fail
+        ), self.assertNoLogs("match_recompute", level="ERROR"):
+            outcome = recompute_user(self.user, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.USER_GONE)
+
+    def test_publish_that_failed_on_a_deleted_account_reports_user_gone(self):
+        def _lose_to_the_deletion(snapshot, ranked):
+            # publish() catches its own errors, a deadlock among them.
+            User.objects.filter(pk=self.user.pk).delete()
+            return PublishOutcome.FAILED
+
+        with patch(
+            "crank.services.match_recompute.publish", _lose_to_the_deletion
+        ), patch(
+            "crank.services.match_recompute.open_snapshot"
+        ) as snapshot, patch(
+            "crank.services.match_recompute.rank_listings", return_value=[]
+        ):
+            snapshot.return_value.ticket = 1
+            outcome = recompute_user(self.user, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.USER_GONE)
+
+    def test_failed_publish_with_the_account_present_stays_failed(self):
+        with patch(
+            "crank.services.match_recompute.publish",
+            return_value=PublishOutcome.FAILED,
+        ), patch(
+            "crank.services.match_recompute.open_snapshot"
+        ) as snapshot, patch(
+            "crank.services.match_recompute.rank_listings", return_value=[]
+        ):
+            snapshot.return_value.ticket = 1
+            outcome = recompute_user(self.user, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.FAILED)
+
+    def test_failure_with_the_account_present_stays_failed(self):
+        with patch(
+            "crank.services.match_recompute.open_snapshot",
+            side_effect=RuntimeError("boom"),
+        ), self.assertLogs("match_recompute", level="ERROR"):
+            outcome = recompute_user(self.user, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.FAILED)
+
+    def test_failed_account_lookup_never_raises(self):
+        with patch.object(
+            User.objects, "get", side_effect=RuntimeError("db down")
+        ), self.assertLogs("match_recompute", level="ERROR"):
+            outcome = recompute_user(self.user, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.FAILED)
+
+    def test_failed_gone_check_stays_failed(self):
+        with patch(
+            "crank.services.match_recompute.open_snapshot",
+            side_effect=RuntimeError("boom"),
+        ), patch.object(
+            User.objects, "filter", side_effect=RuntimeError("db down")
+        ), self.assertLogs("match_recompute", level="ERROR"):
+            outcome = recompute_user(self.user, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.FAILED)
 
 
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
