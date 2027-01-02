@@ -6,11 +6,14 @@ Every new view/URL has a render test.  A link-checking test verifies that
 documentation references inside the rendered pages resolve to real URLs or
 in-repo paths.
 """
+import html
 import re
 from pathlib import Path
 
+from django.contrib.auth.models import User
 from django.test import TestCase, Client, override_settings
-from django.urls import reverse
+from django.urls import resolve, reverse
+from django.utils.html import strip_tags
 from allauth.socialaccount.models import SocialApp
 from django.contrib.sites.models import Site
 
@@ -223,3 +226,124 @@ class DocumentationLinkCheckTests(TestCase):
         self.assertIn("runbook-provider-source-configuration.md", content)
         self.assertIn("runbook-secret-rotation.md", content)
         self.assertIn("runbook-diagnosis-recovery.md", content)
+
+
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        }
+    }
+)
+class ResetExportDeleteCopyTests(TestCase):
+    """Help and Privacy describe what reset, export and delete really do (#488)."""
+
+    def _page(self, name):
+        response = self.client.get(reverse(name))
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def _text(self, markup):
+        return " ".join(html.unescape(strip_tags(markup)).split())
+
+    def _between(self, markup, start, end):
+        match = re.search(re.escape(start) + r"(.*?)" + re.escape(end), markup, re.S)
+        self.assertIsNotNone(match, f"{start!r} section missing")
+        return match.group(1)
+
+    def _reset_sections(self):
+        return {
+            "privacy": self._between(
+                self._page("privacy"), "<h2>Reset Preferences</h2>", "<h2>"
+            ),
+            "help": self._between(
+                self._page("help"), "<strong>Reset:</strong>", "</li>"
+            ),
+        }
+
+    def test_reset_sections_name_the_priorities_reset(self):
+        for name, section in self._reset_sections().items():
+            with self.subTest(page=name):
+                self.assertIn("Reset priorities", self._text(section))
+                self.assertIn('href="/chat/"', section)
+                # Phones hide the button behind this disclosure.
+                self.assertIn(
+                    "tap Your priorities at the top of the assistant",
+                    self._text(section),
+                )
+
+    def test_new_conversation_is_said_to_keep_priorities(self):
+        sections = self._reset_sections()
+        self.assertIn(
+            "Starting a new conversation does not reset your preferences. "
+            "Your saved priorities are kept.",
+            self._text(sections["privacy"]),
+        )
+        self.assertIn(
+            "Starting a new conversation keeps your saved priorities.",
+            self._text(sections["help"]),
+        )
+
+    def test_no_page_says_a_conversation_reset_resets_preferences(self):
+        for name in ("privacy", "help"):
+            with self.subTest(page=name):
+                text = self._text(self._page(name)).lower()
+                self.assertNotRegex(text, r"conversations?/[^ ]*/reset/")
+                self.assertNotRegex(
+                    text, r"conversation reset|reset(s|ting)? (a|your|the|this) (conversation|chat)"
+                )
+        # Inside the reset instructions, a conversation is mentioned only to
+        # say that a new one keeps the priorities.
+        for name, section in self._reset_sections().items():
+            with self.subTest(section=name):
+                sentences = re.split(r"(?<=[.:])\s+", self._text(section))
+                mentions = [s for s in sentences if "conversation" in s.lower()]
+                self.assertEqual(len(mentions), 1, mentions)
+                self.assertTrue(mentions[0].startswith("Starting a new conversation"))
+
+    def test_privacy_api_paths_and_methods_match_the_handlers(self):
+        content = html.unescape(self._page("privacy"))
+        documented = re.findall(r"(GET|POST|DELETE) (/api/agent/(?:<conversation_id>|[^<\s])+)", content)
+        # Ask each handler too. Signed-out requests redirect before the
+        # method check, so sign in first.
+        self.client.force_login(User.objects.create_user("reader"))
+        for method, path in documented:
+            with self.subTest(method=method, path=path):
+                response = self.client.generic(
+                    method, path.replace("<conversation_id>", "1")
+                )
+                self.assertNotEqual(response.status_code, 405)
+        self.assertEqual(
+            {
+                (method, resolve(path.replace("<conversation_id>", "1")).url_name)
+                for method, path in documented
+            },
+            {
+                ("GET", "agent-conversation-export"),
+                ("GET", "agent-preference-read"),
+                ("POST", "agent-preference-reset"),
+                ("POST", "agent-conversation-delete"),
+            },
+        )
+
+    def test_both_pages_name_the_menu_items_for_export_and_delete(self):
+        for name in ("privacy", "help"):
+            with self.subTest(page=name):
+                text = self._text(self._page(name))
+                for label in ("Export conversation", "Delete conversation…"):
+                    self.assertIn(
+                        "open More in the assistant and choose " + label, text
+                    )
+
+    def test_both_pages_say_only_the_current_conversation_exports(self):
+        for name in ("privacy", "help"):
+            with self.subTest(page=name):
+                self.assertIn(
+                    "can no longer be exported", self._text(self._page(name))
+                )
+
+    def test_privacy_says_what_the_api_requests_need(self):
+        section = self._text(self._reset_sections()["privacy"])
+        self.assertIn("JSON body with expected_revision", section)
+        self.assertIn("GET /api/agent/preferences/ returns as revision", section)
+        self.assertIn("CSRF token in the X-CSRFToken header", section)
