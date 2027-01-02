@@ -102,6 +102,12 @@ credential in a ConfigMap or in the repository.
 | Job Pipeline CronJob (`deploy/cronjob-job-pipeline.yaml`) | `crank-config`, `crank-agent-config` | `db-connect-credentials`, `crank-capability-secrets` |
 | Match Recompute CronJob (`deploy/cronjob-match-recompute.yaml`) | `crank-config`, `crank-agent-config` | `db-connect-credentials`, `crank-capability-secrets` |
 
+Every workload above also takes `OPENOBSERVE_INGEST_TOKEN` from the optional
+Secret `crank-telemetry`, which no deploy writes (see
+[runbook-secret-rotation.md](./runbook-secret-rotation.md#openobserve-ingest-token)).
+`crank-config` alone sets `OTEL_EXPORTER_OTLP_ENDPOINT`. Telemetry is sent only
+when both are non-blank; with the Secret missing, pods start and run normally.
+
 ## Deploy Workflow
 
 Both `deploy-home.yml` and `update-home-deployment.yml` apply manifests in

@@ -8,6 +8,7 @@ returns problems; each is run on the real files (no problems) and on an
 in-memory mutated copy (problems), so a rule that stops detecting fails here.
 """
 
+import copy
 import re
 from pathlib import Path
 
@@ -66,6 +67,91 @@ def secret_guard_problems(text):
         )
         if not any(lookup.fullmatch(prior) for prior in lines[:index - 1]):
             problems.append(f"{name}: no `get secret {name} ... --ignore-not-found` assignment")
+    return problems
+
+
+TELEMETRY_SECRET = "crank-telemetry"
+# The operator creates these by hand; see docs/runbook-openobserve.md.
+OPERATOR_SECRETS = (TELEMETRY_SECRET, "openobserve-root", "openobserve-ingest")
+TOKEN_VARIABLE = "OPENOBSERVE_INGEST_TOKEN"
+TELEMETRY_ENV = {
+    "name": TOKEN_VARIABLE,
+    "valueFrom": {"secretKeyRef": {
+        "name": TELEMETRY_SECRET, "key": TOKEN_VARIABLE, "optional": True,
+    }},
+}
+ENDPOINT_VARIABLE = "OTEL_EXPORTER_OTLP_ENDPOINT"
+ENDPOINT = "http://fats:30580/api/default"
+ENDPOINT_MANIFEST = "k8s/crank-configmap.yml"
+
+
+def operator_secret_write_problems(workflow_text, documents):
+    """(m) The operator alone writes the telemetry Secrets.
+
+    No deploy workflow line may name one (so none can create, apply, patch or
+    delete it) and no manifest may declare one, with a value or an empty one.
+    """
+    problems = [
+        line
+        for line in logical_lines(workflow_text)
+        if any(secret in line for secret in OPERATOR_SECRETS)
+    ]
+    problems += [
+        f"a manifest declares the Secret {(document.get('metadata') or {}).get('name')}"
+        for document in documents
+        if isinstance(document, dict)
+        and document.get("kind") == "Secret"
+        and (document.get("metadata") or {}).get("name") in OPERATOR_SECRETS
+    ]
+    return problems
+
+
+def _app_containers(documents):
+    """``(name, container)`` of every container that runs the crank image."""
+    containers = []
+    for document in documents:
+        if not isinstance(document, dict):
+            continue
+        pod = _pod_specs(document)
+        for container in (pod.get("containers") or []) + (pod.get("initContainers") or []):
+            if "/crank/crank:" in container.get("image", ""):
+                name = (document.get("metadata") or {}).get("name")
+                containers.append((f"{name}/{container.get('name')}", container))
+    return containers
+
+
+def telemetry_env_problems(documents):
+    """(n) Every app-image container reads the token from the optional Secret.
+
+    One ``env`` entry and no ``envFrom``: a missing Secret must not stop a pod,
+    and no other key of the Secret may reach the environment.
+    """
+    problems = []
+    for name, container in _app_containers(documents):
+        declared = [e for e in (container.get("env") or []) if e.get("name") == TOKEN_VARIABLE]
+        whole = any(
+            (ref.get("secretRef") or {}).get("name") == TELEMETRY_SECRET
+            for ref in (container.get("envFrom") or [])
+        )
+        if declared != [TELEMETRY_ENV] or whole:
+            problems.append(name)
+    return problems
+
+
+def telemetry_endpoint_problems(documents, texts):
+    """(o) ``crank-config`` sets the endpoint, and nothing else does."""
+    problems = [
+        f"{name}: names {ENDPOINT_VARIABLE}"
+        for name, text in texts.items()
+        if name != ENDPOINT_MANIFEST and ENDPOINT_VARIABLE in text
+    ]
+    values = [
+        (document.get("data") or {}).get(ENDPOINT_VARIABLE)
+        for document in documents
+        if document.get("kind") == "ConfigMap" and document["metadata"]["name"] == "crank-config"
+    ]
+    if values != [ENDPOINT]:
+        problems.append(f"crank-config does not set {ENDPOINT_VARIABLE} to {ENDPOINT}")
     return problems
 
 
@@ -349,6 +435,13 @@ def _manifest_texts():
     }
 
 
+def _every_workflow():
+    return {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.y*ml"))
+    }
+
+
 def _deploy_cronjobs():
     return sorted(
         path.name
@@ -461,6 +554,108 @@ class DeployWorkflowLintTests(SimpleTestCase):
         self.assertEqual(rollout_problems(early_and_late), [])
         before = "k3s kubectl -n crank rollout status deployment/crank --timeout=1s\nenvsubst < /tmp/crank.yml | k3s kubectl apply -f -\n"
         self.assertTrue(rollout_problems(before))
+
+    # (m)
+    def test_no_deploy_writes_an_operator_secret(self):
+        documents = _manifest_documents()
+        workflows = _every_workflow()
+        self.assertLessEqual(set(WORKFLOWS), set(workflows))
+        for name, text in workflows.items():
+            with self.subTest(workflow=name):
+                self.assertEqual(operator_secret_write_problems(text, documents), [])
+        for name in WORKFLOWS:
+            for secret in ("crank-telemetry", "openobserve-root", "openobserve-ingest"):
+                for verb in ("create secret generic", "patch secret", "delete secret"):
+                    line = f"k3s kubectl -n crank {verb} {secret}"
+                    with self.subTest(workflow=name, line=line):
+                        self.assertTrue(
+                            operator_secret_write_problems(f"{workflows[name]}\n{line}\n", documents)
+                        )
+        for secret in ("crank-telemetry", "openobserve-root", "openobserve-ingest"):
+            for value in ("", "fake"):
+                manifest = {
+                    "kind": "Secret",
+                    "metadata": {"name": secret},
+                    "stringData": {TOKEN_VARIABLE: value},
+                }
+                with self.subTest(secret=secret, value=value):
+                    self.assertEqual(
+                        operator_secret_write_problems("", [None, manifest]),
+                        [f"a manifest declares the Secret {secret}"],
+                    )
+
+    # (n)
+    def test_every_app_container_reads_the_optional_telemetry_secret(self):
+        documents = _manifest_documents()
+        self.assertEqual(
+            sorted(name for name, _ in _app_containers(documents + [None])),
+            [
+                "crank-agent-noop/crank-agent",
+                "crank-crawl-organizations/crank-agent",
+                "crank-gather-scores/crank-agent",
+                "crank-healthcheck/crank-agent",
+                "crank-job-pipeline/crank-agent",
+                "crank-match-recompute/crank-agent",
+                "crank-migrate-${GITHUB_SHA}/crank-migrate",
+                "crank/crank-container",
+            ],
+        )
+        self.assertEqual(telemetry_env_problems(documents + [None]), [])
+
+    def test_a_container_that_loses_the_telemetry_token_is_flagged(self):
+        def ref(container):
+            return container["env"][0]["valueFrom"]["secretKeyRef"]
+
+        def whole(container):
+            container["envFrom"].append({"secretRef": {"name": "crank-telemetry", "optional": True}})
+
+        def only_whole(container):
+            container.pop("env")
+            whole(container)
+
+        mutations = (
+            ("no env", lambda c: c.pop("env")),
+            ("envFrom instead", only_whole),
+            ("envFrom as well", whole),
+            ("no optional", lambda c: ref(c).pop("optional")),
+            ("required", lambda c: ref(c).update(optional=False)),
+            ("other secret", lambda c: ref(c).update(name="x")),
+            ("other key", lambda c: ref(c).update(key="x")),
+            ("literal override", lambda c: c["env"].append({"name": TOKEN_VARIABLE, "value": "x"})),
+        )
+        original = _manifest_documents()
+        for index in range(len(_app_containers(original))):
+            for label, mutate in mutations:
+                documents = copy.deepcopy(original)
+                name, container = _app_containers(documents)[index]
+                mutate(container)
+                with self.subTest(container=name, mutation=label):
+                    self.assertEqual(telemetry_env_problems(documents), [name])
+
+    # (o)
+    def test_the_endpoint_is_set_only_in_crank_config(self):
+        documents = _manifest_documents()
+        texts = {**_manifest_texts(), **_every_workflow()}
+        self.assertEqual(telemetry_endpoint_problems(documents, texts), [])
+        for name in ("k8s/crank.yml", "deploy/cronjob-job-pipeline.yaml", "deploy-home.yml"):
+            mutated = dict(texts, **{name: texts[name] + f"\n{ENDPOINT_VARIABLE}: x\n"})
+            with self.subTest(named_in=name):
+                self.assertEqual(
+                    telemetry_endpoint_problems(documents, mutated),
+                    [f"{name}: names {ENDPOINT_VARIABLE}"],
+                )
+        for label, mutate in (
+            ("removed", lambda data: data.pop(ENDPOINT_VARIABLE)),
+            ("changed", lambda data: data.update({ENDPOINT_VARIABLE: "http://other"})),
+        ):
+            documents = _manifest_documents()
+            (config,) = [
+                d for d in documents
+                if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "crank-config"
+            ]
+            mutate(config["data"])
+            with self.subTest(mutation=label):
+                self.assertEqual(len(telemetry_endpoint_problems(documents, texts)), 1)
 
     # (d)
     def test_a_deploy_cronjob_a_workflow_does_not_apply_is_flagged(self):

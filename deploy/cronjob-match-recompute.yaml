@@ -62,6 +62,13 @@ spec:
                 limits:
                   memory: "1Gi"
                   cpu: "1"
+              env:
+                - name: OPENOBSERVE_INGEST_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: crank-telemetry
+                      key: OPENOBSERVE_INGEST_TOKEN
+                      optional: true
               envFrom:
                 - configMapRef:
                     name: crank-config

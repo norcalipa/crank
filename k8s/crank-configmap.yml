@@ -16,3 +16,6 @@ data:
   REDIS_SLAVE_URLS: ""
   CACHE_TTL: "60"
   PYTHONUNBUFFERED: "1"
+  # Telemetry is sent only when a pod also has the ingest token from the optional
+  # Secret crank-telemetry (docs/runbook-secret-rotation.md).
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://fats:30580/api/default"

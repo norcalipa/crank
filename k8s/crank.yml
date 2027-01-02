@@ -100,6 +100,13 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+          env:
+            - name: OPENOBSERVE_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: crank-telemetry
+                  key: OPENOBSERVE_INGEST_TOKEN
+                  optional: true
           envFrom:
             - configMapRef:
                   name: crank-config
