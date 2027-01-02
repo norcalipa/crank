@@ -371,6 +371,36 @@ class DeletedAccountRecomputeTests(TestCase):
             outcome = recompute_user(self.user, reason="pipeline")
         self.assertEqual(outcome.status, RecomputeStatus.USER_GONE)
 
+    def test_publish_that_failed_on_a_deleted_account_reports_user_gone(self):
+        def _lose_to_the_deletion(snapshot, ranked):
+            # publish() catches its own errors, a deadlock among them.
+            User.objects.filter(pk=self.user.pk).delete()
+            return PublishOutcome.FAILED
+
+        with patch(
+            "crank.services.match_recompute.publish", _lose_to_the_deletion
+        ), patch(
+            "crank.services.match_recompute.open_snapshot"
+        ) as snapshot, patch(
+            "crank.services.match_recompute.rank_listings", return_value=[]
+        ):
+            snapshot.return_value.ticket = 1
+            outcome = recompute_user(self.user, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.USER_GONE)
+
+    def test_failed_publish_with_the_account_present_stays_failed(self):
+        with patch(
+            "crank.services.match_recompute.publish",
+            return_value=PublishOutcome.FAILED,
+        ), patch(
+            "crank.services.match_recompute.open_snapshot"
+        ) as snapshot, patch(
+            "crank.services.match_recompute.rank_listings", return_value=[]
+        ):
+            snapshot.return_value.ticket = 1
+            outcome = recompute_user(self.user, reason="pipeline")
+        self.assertEqual(outcome.status, RecomputeStatus.FAILED)
+
     def test_failure_with_the_account_present_stays_failed(self):
         with patch(
             "crank.services.match_recompute.open_snapshot",

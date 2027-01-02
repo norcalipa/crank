@@ -11,9 +11,10 @@ same transaction.
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth import SESSION_KEY, get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import SET_NULL, Q
 from django.utils import timezone
 
 from allauth.account.models import EmailAddress
@@ -49,10 +50,16 @@ def delete_account(user_id):
     """Delete the account ``user_id`` and everything tied to it.
 
     Returns quietly when the account is already gone. Raises
-    :class:`AccountDeletionRefused` for staff, superusers and accounts that
-    have entries of their own in the admin log. Any database error, a lock
-    conflict included, rolls the whole deletion back and propagates, so the
-    call can be repeated.
+    :class:`AccountDeletionRefused` for staff and superusers, and with
+    ``ADMIN_HISTORY`` for an account that has entries of its own in the admin
+    log or is named by any link that deleting it would empty, such as the
+    reviewer of a correction. Admin actions write no admin-log entry, so those
+    links can be the only record of what a former staff member did. Staff can
+    also pick any account by hand as ``EmployerAlias.reviewed_by``; a reader
+    picked there is refused too.
+
+    Any database error, a lock conflict included, rolls the whole deletion
+    back and propagates, so the call can be repeated.
     """
     with transaction.atomic():
         user = _lock_account(user_id)
@@ -60,14 +67,19 @@ def delete_account(user_id):
             return
         if user.is_staff or user.is_superuser:
             raise AccountDeletionRefused(AccountDeletionRefused.STAFF)
-        # The admin log cascades with its author: deleting a former staff
-        # member would erase the record of what they changed.
-        if LogEntry.objects.filter(user_id=user.pk).exists():
+        # Deleting a former staff member would erase the record of what they
+        # changed: the admin log cascades with its author, and the other
+        # links to them are set to NULL.
+        if LogEntry.objects.filter(user_id=user.pk).exists() or _has_staff_links(user):
             raise AccountDeletionRefused(AccountDeletionRefused.ADMIN_HISTORY)
-        _anonymise_admin_log(user)
-        _blank_staff_notes(user)
+        # The longest step, so it runs first: notes and admin-log entries
+        # written while it runs are still seen by the steps after it.
         _delete_sessions(user)
+        _anonymise_admin_log(user)
         user.delete()
+        # After the cascade, which waits for anyone still saving a submission,
+        # so that their note is committed and seen here.
+        _blank_orphaned_staff_notes()
 
 
 def _lock_account(user_id):
@@ -75,13 +87,27 @@ def _lock_account(user_id):
 
     Those writers hold one of these rows and then add a row that points at the
     account, which on MySQL needs a shared lock on the account row. So the
-    account row comes last. Conversations come before preferences because an
-    assistant turn claims its conversation and then writes the preferences.
+    account row comes last. No writer holds two of the other three rows at
+    once, so the order among those does not matter today.
     """
     list(MatchResultState.objects.select_for_update().filter(user_id=user_id))
     list(JobSearchConversation.objects.select_for_update().filter(owner_id=user_id))
     list(UserPreference.objects.select_for_update().filter(user_id=user_id))
     return get_user_model().objects.select_for_update().filter(pk=user_id).first()
+
+
+def _has_staff_links(user):
+    """Whether any link that deleting ``user`` would set to NULL points at it.
+
+    The links are read from the model, so a new one is covered.
+    """
+    return any(
+        relation.related_model._base_manager.filter(
+            **{relation.field.name: user.pk}
+        ).exists()
+        for relation in user._meta.get_fields(include_hidden=True)
+        if relation.auto_created and getattr(relation, "on_delete", None) is SET_NULL
+    )
 
 
 def _anonymise_admin_log(user):
@@ -131,17 +157,30 @@ def _anonymise_admin_log(user):
         )
 
 
-def _blank_staff_notes(user):
-    """Blank the note text that staff wrote about the reader's submissions."""
-    for target_type, submissions in (
-        ("company_request", CompanyRequest.objects.filter(requester_id=user.pk)),
-        ("company_correction", CompanyCorrection.objects.filter(requester_id=user.pk)),
+def _blank_orphaned_staff_notes():
+    """Blank staff note text about submissions that no longer exist.
+
+    That covers the reader's, just deleted, and those that went earlier with
+    their company. Nothing records whose a vanished submission was, so notes
+    about other people's vanished submissions are blanked too.
+    """
+    for target_type, model in (
+        ("company_request", CompanyRequest),
+        ("company_correction", CompanyCorrection),
     ):
-        OperationalChangeAudit.objects.filter(
-            target_type=target_type,
-            target_id__in=[str(pk) for pk in submissions.values_list("pk", flat=True)],
-            action="note",
-        ).update(old_value={"admin_note": ""}, new_value={"admin_note": ""})
+        notes = OperationalChangeAudit.objects.filter(
+            target_type=target_type, action="note"
+        )
+        targets = set(notes.values_list("target_id", flat=True))
+        still_there = {
+            str(pk)
+            for pk in model._base_manager.filter(
+                pk__in=[int(value) for value in targets if value.isdigit()]
+            ).values_list("pk", flat=True)
+        }
+        notes.filter(target_id__in=targets - still_there).update(
+            old_value={"admin_note": ""}, new_value={"admin_note": ""}
+        )
 
 
 def _delete_sessions(user):
@@ -150,10 +189,14 @@ def _delete_sessions(user):
     Session data is only signed, so an expired row still shows whose it was.
     """
     Session.objects.filter(expire_date__lt=timezone.now()).delete()
+    # One decoder and plain tuples: this reads every live session on the site.
+    decode = SessionStore().decode
     keys = [
-        session.session_key
-        for session in Session.objects.all().iterator()
-        if session.get_decoded().get(SESSION_KEY) == str(user.pk)
+        key
+        for key, data in Session.objects.values_list(
+            "session_key", "session_data"
+        ).iterator()
+        if decode(data).get(SESSION_KEY) == str(user.pk)
     ]
     Session.objects.filter(session_key__in=keys).delete()
 

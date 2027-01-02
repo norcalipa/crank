@@ -5,10 +5,13 @@
 import uuid
 from collections import Counter
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress, EmailConfirmation
 from allauth.socialaccount.models import SocialAccount, SocialToken
+from django.apps import apps
+from django.contrib import admin
 from django.contrib.admin.models import CHANGE, DELETION, LogEntry
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.contenttypes.models import ContentType
@@ -18,12 +21,17 @@ from django.db import DatabaseError, connection
 from django.db.models import CASCADE, SET_NULL
 from django.db.models.query import QuerySet
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from crank.models.company_correction import CompanyCorrection
-from crank.models.company_profile import CompanyFieldEvidence
+from crank.models.company_profile import (
+    CompanyFieldEvidence,
+    CompanyProfileObservation,
+)
 from crank.models.company_request import CompanyRequest
 from crank.models.conversation import Conversation, Message
+from crank.models.employer import EmployerAlias
 from crank.models.job import JobListing, JobSourceCatalog
 from crank.models.job_match import JobMatch, MatchResultState
 from crank.models.job_search import (
@@ -31,9 +39,10 @@ from crank.models.job_search import (
     JobSearchMessage,
     JobSearchTurn,
 )
-from crank.models.monitoring import OperationalChangeAudit
+from crank.models.monitoring import CapabilitySwitch, OperationalChangeAudit
 from crank.models.organization import Organization
 from crank.models.preference import UserPreference, UserPreferenceAudit
+from crank.models.source import ApprovalState, SourceCatalog
 from crank.services import company_evidence
 from crank.services.account_deletion import (
     DELETED_ACCOUNT_LABEL,
@@ -223,7 +232,11 @@ class AccountDeletionTestCase(TestCase):
             ("company_correction", correction),
         ):
             for action, old, new in (
-                ("note", {"admin_note": ""}, {"admin_note": f"ask {first} {email}"}),
+                (
+                    "note",
+                    {"admin_note": f"first draft about {first}"},
+                    {"admin_note": f"ask {first} {email}"},
+                ),
                 ("reject", {"status": "pending"}, {"status": "rejected"}),
             ):
                 OperationalChangeAudit.record(
@@ -316,8 +329,20 @@ class DeleteAccountTests(AccountDeletionTestCase):
             LogEntry.objects.filter(object_repr=DELETED_ACCOUNT_LABEL).count(), 13
         )
         notes = OperationalChangeAudit.objects.filter(action="note")
-        self.assertEqual(notes.filter(new_value={"admin_note": ""}).count(), 2)
+        self.assertEqual(
+            notes.filter(
+                old_value={"admin_note": ""}, new_value={"admin_note": ""}
+            ).count(),
+            2,
+        )
         self.assertEqual(notes.count(), 4)
+        # The other rows about the reader's submissions keep what they say.
+        self.assertEqual(
+            OperationalChangeAudit.objects.filter(
+                action="reject", new_value={"status": "rejected"}
+            ).count(),
+            4,
+        )
 
     def test_expired_sessions_of_anyone_are_cleared(self):
         user = User.objects.create_user("reader")
@@ -344,6 +369,10 @@ class DeleteAccountTests(AccountDeletionTestCase):
             log_entry(self.staff, Organization, 5, "reader"),
             # A longer username that merely ends the same way.
             log_entry(self.staff, UserPreference, 999, "Preferences for newsreader"),
+            # A deleted row of someone whose address ends in the reader's.
+            log_entry(
+                self.staff, EmailAddress, 998, "not-shared@example.test", DELETION
+            ),
         ]
         texts = [entry.object_repr for entry in untouched]
 
@@ -369,6 +398,89 @@ class DeleteAccountTests(AccountDeletionTestCase):
 
         entry.refresh_from_db()
         self.assertEqual(entry.object_repr, DELETED_ACCOUNT_LABEL)
+
+    def test_each_source_of_an_address_is_matched(self):
+        reader = User.objects.create_user("reader", email="account@example.test")
+        EmailAddress.objects.create(user=reader, email="added@example.test")
+        entries = [
+            log_entry(self.staff, User, 999, "account@example.test", DELETION),
+            log_entry(self.staff, EmailAddress, 999, "added@example.test", DELETION),
+        ]
+
+        delete_account(reader.pk)
+
+        for entry in entries:
+            entry.refresh_from_db()
+            self.assertEqual(entry.object_repr, DELETED_ACCOUNT_LABEL)
+
+    def _note(self, target_type, target_id, text):
+        OperationalChangeAudit.record(
+            actor=self.staff,
+            target_type=target_type,
+            target_id=target_id,
+            action="note",
+            old_value={"admin_note": ""},
+            new_value={"admin_note": text},
+        )
+        return OperationalChangeAudit.objects.latest("pk")
+
+    def test_notes_on_others_submissions_with_the_same_id_are_left(self):
+        reader = User.objects.create_user("reader")
+        other = User.objects.create_user("other")
+        company = Organization.objects.create(name="Noted company")
+
+        def submissions(pk, requester, correction_requester):
+            CompanyRequest.objects.create(
+                pk=pk,
+                requester=requester,
+                company_name=f"Suggested {pk}",
+                website_url=f"https://s{pk}.example.org",
+            )
+            CompanyCorrection.objects.create(
+                pk=pk,
+                requester=correction_requester,
+                organization=company,
+                field_key=CompanyFieldEvidence.FieldKey.RTO_POLICY,
+                proposed_value="Remote",
+                evidence_url="https://corrections.example.org/proof",
+                idempotency_key=uuid.uuid4(),
+            )
+
+        # Request 7001 and correction 7002 are the reader's; the rows of the
+        # other kind with those ids are somebody else's.
+        submissions(7001, reader, other)
+        submissions(7002, other, reader)
+        mine = [
+            self._note("company_request", 7001, "mine"),
+            self._note("company_correction", 7002, "mine"),
+        ]
+        theirs = [
+            self._note("company_correction", 7001, "theirs"),
+            self._note("company_request", 7002, "theirs"),
+        ]
+
+        delete_account(reader.pk)
+
+        for note in mine:
+            note.refresh_from_db()
+            self.assertEqual(note.new_value, {"admin_note": ""})
+        for note in theirs:
+            note.refresh_from_db()
+            self.assertEqual(note.new_value, {"admin_note": "theirs"})
+
+    def test_notes_about_submissions_already_gone_are_blanked(self):
+        reader, _, company, _ = self.fill_reader()
+        # Deleting the company takes its corrections and leaves their notes.
+        company.delete()
+        self.assertFalse(CompanyCorrection.objects.filter(requester=reader).exists())
+        # Nobody can tell whose a vanished submission was, so this goes too.
+        other = self._note("company_request", 987654, "about someone else")
+
+        delete_account(reader.pk)
+
+        self.assertEqual(places_holding(self.MARKERS), set())
+        other.refresh_from_db()
+        self.assertEqual(other.new_value, {"admin_note": ""})
 
     def test_account_already_gone_returns_quietly(self):
         user, _, _, _ = self.fill_reader()
@@ -424,6 +536,118 @@ class DeleteAccountRefusalTests(AccountDeletionTestCase):
         user, _, _, _ = self.fill_reader()
         log_entry(user, Organization, 1, "Acme")
         self.assert_refused(user, AccountDeletionRefused.ADMIN_HISTORY)
+
+
+class FormerStaffRefusalTests(TestCase):
+    """Former staff who only used admin actions have no admin-log entries.
+
+    Each test names them through the real writer of one link, empties every
+    other link, and expects the refusal to rest on that one.
+    """
+
+    def setUp(self):
+        self.former = User.objects.create_superuser("former", password="secret")
+        self.client.force_login(self.former)
+
+    def act(self, model, action, row, **extra):
+        url = reverse(
+            f"admin:{model._meta.app_label}_{model._meta.model_name}_changelist"
+        )
+        response = self.client.post(
+            url,
+            {"action": action, "_selected_action": [row.pk], "confirm": "yes", **extra},
+        )
+        self.assertEqual(response.status_code, 302)
+
+    def assert_refused_for(self, kept):
+        User.objects.filter(pk=self.former.pk).update(
+            is_staff=False, is_superuser=False
+        )
+        Session.objects.all().delete()
+        self.assertFalse(LogEntry.objects.filter(user=self.former).exists())
+        for name in UserRelationInventoryTests.UNLINKED:
+            label, field = name.rsplit(".", 1)
+            rows = apps.get_model(label)._base_manager.filter(**{field: self.former})
+            if name == kept:
+                self.assertTrue(rows.exists(), name)
+            else:
+                rows.update(**{field: None})
+        before = snapshot()
+
+        with self.assertRaises(AccountDeletionRefused) as caught:
+            delete_account(self.former.pk)
+
+        self.assertEqual(
+            caught.exception.reason, AccountDeletionRefused.ADMIN_HISTORY
+        )
+        self.assertEqual(snapshot(), before)
+
+    def company(self, **kwargs):
+        return Organization.objects.create(name="Reviewed company", **kwargs)
+
+    def rating_source(self):
+        return SourceCatalog.objects.create(
+            organization=self.company(status=1, gives_ratings=True),
+            adapter_key="rating.v1",
+            base_url="https://ratings.example.test",
+            approval_state=ApprovalState.APPROVED,
+            enabled=True,
+        )
+
+    def test_source_catalog_audit_user(self):
+        self.act(SourceCatalog, "disable_sources", self.rating_source())
+        self.assert_refused_for("crank.SourceCatalogAudit.user")
+
+    def test_operational_change_audit_actor(self):
+        switch = CapabilitySwitch.objects.create(key="interactive_agent", enabled=True)
+        self.act(CapabilitySwitch, "disable_capabilities", switch)
+        self.assert_refused_for("crank.OperationalChangeAudit.actor")
+
+    def test_crawl_run_requested_by(self):
+        # Only the network call is replaced.
+        with patch(
+            "crank.services.crawl_runs._execute",
+            return_value=SimpleNamespace(counts={}),
+        ):
+            self.act(SourceCatalog, "trigger_crawls", self.rating_source())
+        self.assert_refused_for("crank.CrawlRun.requested_by")
+
+    def test_company_profile_observation_reviewed_by(self):
+        observation = CompanyProfileObservation.objects.create(
+            source_url="https://jobs.example.test/about",
+            observed_name="Acme",
+            observed_at=timezone.now(),
+        )
+        # What the confirmation page carries: a digest of what was reviewed.
+        reviewed = admin.site._registry[CompanyProfileObservation]
+        self.act(
+            CompanyProfileObservation,
+            "reject_observations",
+            observation,
+            observation_digest=reviewed.observations_digest([observation]),
+        )
+        self.assert_refused_for("crank.CompanyProfileObservation.reviewed_by")
+
+    def test_company_correction_reviewed_by(self):
+        correction = CompanyCorrection.objects.create(
+            requester=User.objects.create_user("suggester"),
+            organization=self.company(),
+            field_key=CompanyFieldEvidence.FieldKey.RTO_POLICY,
+            proposed_value="Remote",
+            evidence_url="https://corrections.example.org/proof",
+            idempotency_key=uuid.uuid4(),
+        )
+        self.act(CompanyCorrection, "reject_corrections", correction)
+        self.assert_refused_for("crank.CompanyCorrection.reviewed_by")
+
+    def test_employer_alias_reviewed_by(self):
+        alias = EmployerAlias.objects.create(
+            organization=self.company(),
+            kind=EmployerAlias.AliasKind.NAME,
+            value="acme",
+        )
+        self.act(EmployerAlias, "reject_aliases", alias)
+        self.assert_refused_for("crank.EmployerAlias.reviewed_by")
 
 
 class DeleteAccountRollbackTests(AccountDeletionTestCase):

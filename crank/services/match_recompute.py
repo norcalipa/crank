@@ -174,6 +174,10 @@ def recompute_user(user_or_id, *, reason, config=DEFAULT_CONFIG, force=False, ma
         )
         outcome = publish(snapshot, ranked)
         status = _OUTCOME_MAP[outcome]
+        # publish() catches its own errors, a lock conflict with the account's
+        # deletion among them.
+        if status == RecomputeStatus.FAILED and _account_gone(user_id):
+            status = RecomputeStatus.USER_GONE
         persisted = 0
         lag = None
         if status == RecomputeStatus.PUBLISHED:
