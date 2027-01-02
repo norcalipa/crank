@@ -111,21 +111,10 @@ MIDDLEWARE = [
 ROOT_URLCONF = 'crank.urls'
 
 SECURE_CROSS_ORIGIN_OPENER_POLICY = None
-CORS_ALLOWED_ORIGINS = [
-    "http://local.crank.fyi",
-    "http://local.crank.fyi:8000",
-    "http://staging.crank.fyi",
-    "https://www.crank.fyi",
-    "https://crank.fyi",
-    "https://cloudflareinsights.com",
-]
+# The allowed CORS and CSRF origins differ by environment, so each of dev.py,
+# staging.py and prod.py sets its own CORS_ALLOWED_ORIGINS and
+# CSRF_TRUSTED_ORIGINS.
 CORS_ALLOW_CREDENTIALS = True
-CSRF_TRUSTED_ORIGINS = [
-    "http://local.crank.fyi",
-    "http://staging.crank.fyi",
-    "https://www.crank.fyi",
-    "https://crank.fyi",
-]
 CSRF_COOKIE_DOMAIN = ".crank.fyi"
 
 TEMPLATES = [

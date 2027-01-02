@@ -31,6 +31,12 @@ DATABASES = {
 }
 ALLOWED_HOSTS = ['*']
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = 'http'
+CORS_ALLOWED_ORIGINS = [
+    "http://staging.crank.fyi",
+]
+CSRF_TRUSTED_ORIGINS = [
+    "http://staging.crank.fyi",
+]
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
