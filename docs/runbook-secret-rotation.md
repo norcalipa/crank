@@ -4,12 +4,12 @@
 # Operator Runbook: Secret Rotation
 
 **Owner:** CRank maintainers
-**Last reviewed:** 2026-08-12
+**Last reviewed:** 2027-01-01
 **Version/change process:** Changes follow the [architecture documentation](./readme.md) and must pass CI gates.
 
 ## Purpose
 
-Rotate LLM API keys and source credentials without downtime. All secrets are environment-backed; none are checked into source control.
+Rotate LLM API keys, source credentials and the OpenObserve ingest token without downtime. All secrets are environment-backed; none are checked into source control.
 
 ## LLM API Key Rotation
 
@@ -36,9 +36,41 @@ Source credentials (e.g., `SCORE_RESOLUTION_SOURCE_KEY`) follow the same pattern
    ```
 4. Confirm the run succeeded in Django admin (`AgentRun` records).
 
+## OpenObserve Ingest Token
+
+Every web, migration and CronJob pod reads `OPENOBSERVE_INGEST_TOKEN` from the
+Secret `crank-telemetry`, key `OPENOBSERVE_INGEST_TOKEN`. The operator creates
+this Secret by hand: no deploy writes it and no manifest for it is in the
+repository. The token can only write telemetry. The reference is `optional`, so
+with the Secret missing or the value blank nothing is sent.
+
+### Create the Secret
+
+Follow [Switch crank on](./runbook-openobserve.md#4-switch-crank-on) in the
+OpenObserve runbook. It also covers switching on again after sending was stopped.
+
+### Rotate the token
+
+Follow [Rotate a token](./runbook-openobserve.md#rotate-a-token) in the
+OpenObserve runbook. It replaces the Secret and disables the old token.
+
+### Stop sending
+
+This needs no build. CronJob pods stop at their next run. It is safe to paste
+again if it stopped part way.
+
+```sh
+k3s kubectl -n crank delete secret crank-telemetry --ignore-not-found &&
+  k3s kubectl -n crank rollout restart deployment/crank &&
+  k3s kubectl -n crank rollout status deployment/crank --timeout=300s
+```
+
 ## Verification
 
 After rotation, verify that:
 - `GET /healthz/ready/` returns 200.
 - A no-op agent run completes successfully.
 - No errors appear in New Relic logs related to authentication.
+- For the OpenObserve ingest token, telemetry still arrives: run the check in
+  [Rotate a token](./runbook-openobserve.md#rotate-a-token) before disabling the
+  old token. The checks above pass even when the token is rejected.

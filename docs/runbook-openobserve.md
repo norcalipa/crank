@@ -4,7 +4,7 @@
 # Operator Runbook: OpenObserve
 
 **Owner:** CRank maintainers
-**Last reviewed:** 2026-12-30
+**Last reviewed:** 2027-01-01
 **Version/change process:** Changes follow the [architecture documentation](./readme.md) and must pass CI gates.
 
 ## Start here: is the volume already made?
@@ -259,6 +259,16 @@ fault; `401` means the token is wrong or disabled.
 ### 4. Switch crank on
 
 This needs a crank release whose manifests read the `crank-telemetry` Secret.
+It uses the token file from step 3. If that file is gone, for example because
+sending was stopped, write it again under the name of the token crank uses now
+(`crank`, or the latest from [Rotate a token](#rotate-a-token)):
+
+```sh
+oo token crank --out "$HOME/oo-crank.env"
+```
+
+For an enabled token's name this writes that same token and creates no new one.
+A disabled name is refused. Then switch on:
 
 ```sh
 k3s kubectl -n crank create secret generic crank-telemetry --from-env-file="$HOME/oo-crank.env" &&
@@ -267,8 +277,12 @@ k3s kubectl -n crank create secret generic crank-telemetry --from-env-file="$HOM
   k3s kubectl -n crank rollout status deployment/crank --timeout=300s
 ```
 
-If the block stops after printing `created`, fix the error and paste only its
-last two lines.
+If the block stops after printing `created`, fix the error, run `shred -u` on the
+token file if it is still there, and paste only the last two lines. If it stops
+before that, run `shred -u` on the token file, which holds a live token.
+`AlreadyExists` means the Secret is already there: then paste only the last two
+lines, or to change the token follow [Rotate a token](#rotate-a-token). For any
+other error, fix it, write the file again as above and paste the block again.
 
 The fastest way to stop crank sending is to delete that Secret and restart the
 Deployment. It needs no build.
@@ -416,7 +430,9 @@ crank while you look.
 
 A token cannot be deleted or given a new value, only disabled. So make one under
 a name **not used before** (`vitals-2`, then `vitals-3`), switch to it, then
-disable the old one.
+disable the old one. crank and the sidecar always send the user names `crank` and
+`vitals`. That works with a token of any name, because OpenObserve finds an
+ingestion token by its value and organization.
 
 For the sidecar:
 
@@ -441,10 +457,21 @@ oo token crank-2 --out "$HOME/oo-crank.env" &&
 ```
 
 If a block stops part way, fix the error, run `shred -u` on the token file if it
-is still there, and paste the block again. Only when it ends with
-`successfully rolled out`, disable the old token: in the web page, point at
-Settings, choose IAM, then Ingestion Tokens (`/web/iam/ingestionTokens`), and
-use the pause icon. Scheduled crank jobs read the new Secret at their next run.
+is still there, and paste the block again. Scheduled crank jobs read the new
+Secret at their next run.
+
+For crank, then check that telemetry still arrives. A rejected token fails
+quietly: readiness stays 200 and jobs succeed. Wait five minutes after the
+rollout. In the web page under Logs, the stream `crank_app` must have rows with
+`record_type = 'heartbeat'` newer than the restart, and this must print nothing:
+
+```sh
+k3s kubectl -n crank logs -l app.kubernetes.io/name=crank --tail=-1 | grep 'telemetry export'
+```
+
+Only when the block ends with `successfully rolled out` and, for crank, both
+checks pass, disable the old token: in the web page, point at Settings, choose
+IAM, then Ingestion Tokens (`/web/iam/ingestionTokens`), and use the pause icon.
 
 ## Rebuild from nothing
 
