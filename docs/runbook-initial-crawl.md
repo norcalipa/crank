@@ -243,11 +243,11 @@ by the next deploy. Confirm with:
 kubectl -n crank get cronjob crank-healthcheck
 ```
 
-The probe emits an `inventory_health` New Relic event. `docs/monitoring.yaml`
+The probe emits an `inventory_health` telemetry event. `docs/monitoring.yaml`
 defines the alert queries that read it (zero-enabled-sources,
 zero-active-listings, stale-inventory, repeated-failures, listing-collapse),
-but nothing in the repository creates the alert policy: until the owner
-creates it in the alerting tool, no alert fires.
+and `ops/openobserve/sync.py apply` creates them only once an alert
+destination named `owner` exists: until then no alert fires.
 
 If the probe itself cannot run (for example the database is unreachable), it
 emits a degraded `inventory_health` event with `healthy = false` and a

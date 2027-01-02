@@ -9,8 +9,8 @@
 
 The admin email and password are read from ZO_ROOT_USER_EMAIL and
 ZO_ROOT_USER_PASSWORD, or prompted for. Streams come from streams.yml and alerts
-from the `server_alerts` block of docs/monitoring.yaml. Alerts need an alert
-destination named `owner`; until one exists they are skipped.
+from the `server_alerts` and `alerts` blocks of docs/monitoring.yaml. Alerts need
+an alert destination named `owner`; until one exists they are skipped.
 
 Exit status: 0 done or no difference, 1 a difference (`check`) or a change that
 cannot be made (`apply`), 2 the server could not be asked or refused.
@@ -194,14 +194,15 @@ def alert_body(alert):
             "silence": SILENCE_MINUTES,
         },
         "destinations": [DESTINATION],
-        "enabled": True,
+        "enabled": alert.get("enabled", True),
         "description": alert["recovery"],
     }
 
 
 def load_alerts(path=ALERTS_FILE):
     document = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    return [alert_body(alert) for alert in document["server_alerts"]]
+    entries = document["server_alerts"] + document["alerts"]
+    return [alert_body(alert) for alert in entries]
 
 
 def alert_differences(wanted, actual, prefix=""):
@@ -300,11 +301,11 @@ def check(client, streams, alerts):
         if item["name"] in wanted_names:
             continue
         if item.get("enabled", True):
-            differences.append(f"alert {item['name']}: enabled but not in server_alerts")
+            differences.append(f"alert {item['name']}: enabled but not in monitoring.yaml")
         else:
             disabled.append(item["name"])
     for name in disabled:
-        print(f"IGNORED alert {name}: not in server_alerts, and disabled")
+        print(f"IGNORED alert {name}: not in monitoring.yaml, and disabled")
     for difference in differences:
         print(f"DIFFERENT {difference}")
     for name in pending:

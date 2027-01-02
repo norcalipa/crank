@@ -70,7 +70,8 @@ k3s kubectl -n crank delete secret crank-telemetry --ignore-not-found &&
 After rotation, verify that:
 - `GET /healthz/ready/` returns 200.
 - A no-op agent run completes successfully.
-- No errors appear in New Relic logs related to authentication.
+- No new authentication errors appear in the application logs or in the
+  OpenObserve `crank_app` stream (`record_type = 'error'`).
 - For the OpenObserve ingest token, telemetry still arrives: run the check in
   [Rotate a token](./runbook-openobserve.md#rotate-a-token) before disabling the
   old token. The checks above pass even when the token is rejected.

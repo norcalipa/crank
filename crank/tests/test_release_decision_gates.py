@@ -84,11 +84,11 @@ PHASE_IDS = (
 )
 COMMON_KEYS = {
     "name", "phase", "switch", "kind", "status", "window", "on_breach", "runbook",
-    "operator", "threshold", "min_sample", "sample_nrql",
+    "operator", "threshold", "min_sample", "sample_sql",
 }
-NRQL_KEYS = {"event", "nrql"}
+SQL_KEYS = {"event", "sql"}
 QUIET_KEYS = {"alerts", "signal_event", "signal_filter", "policy_confirmed"}
-FROM_CLAUSE = " FROM CrankOperation "
+FROM_CLAUSE = " FROM crank_operation "
 #: Switch of every phase in the phase table, including the gateless one.
 PHASE_SWITCHES = {
     "shell": None,
@@ -101,18 +101,25 @@ PHASE_SWITCHES = {
 }
 
 
-def _nrql(
+def _query(
     phase, status, operator, threshold, window, select, where, sample,
     sample_where=None,
 ):
     """``sample_where`` is set only for a gate whose sample counts the phase's
     own activity rather than the events its value reads."""
     return {
-        "kind": "nrql", "phase": phase, "switch": PHASE_SWITCHES[phase],
+        "kind": "sql", "phase": phase, "switch": PHASE_SWITCHES[phase],
         "status": status, "operator": operator, "threshold": threshold,
         "window": window, "select": select, "where": where,
         "sample_select": sample, "sample_where": sample_where,
     }
+
+
+def _latest(field: str) -> str:
+    """The newest value any event carried for ``field``."""
+    return (
+        f"last_value({field} ORDER BY _timestamp) FILTER (WHERE {field} IS NOT NULL)"
+    )
 
 
 def _quiet(phase, window, signal, signal_filter, alerts):
@@ -147,27 +154,27 @@ _OUTBOX_GAUGE = (
 
 #: What each gate measures. See the module docstring.
 PINNED_GATES = {
-    "priorities-apply-success": _nrql(
+    "priorities-apply-success": _query(
         "shell", "baseline_required", "below", None, "14 days",
-        "filter(count(*), WHERE status = 'applied') / count(*)",
+        "count(*) FILTER (WHERE status = 'applied') * 1.0 / NULLIF(count(*), 0)",
         "event_name = 'preference_decision' AND decision = 'apply'",
         "count(*)",
     ),
-    "interactive-reply-success": _nrql(
+    "interactive-reply-success": _query(
         "interactive_replies", "provisional", "below", 0.90, "7 days",
-        "filter(count(*), WHERE phase = 'replied')"
-        " / filter(count(*), WHERE phase = 'attempted')",
+        "count(*) FILTER (WHERE phase = 'replied') * 1.0"
+        " / NULLIF(count(*) FILTER (WHERE phase = 'attempted'), 0)",
         "event_name = 'assistant_turn'",
-        "filter(count(*), WHERE phase = 'attempted')",
+        "count(*) FILTER (WHERE phase = 'attempted')",
     ),
     "interactive-alerts-quiet": _quiet(
         "interactive_replies", "7 days", "interactive_call",
         "status = 'provider_succeeded'",
         ["cost-limit", "recurring-helpfulness-gaps", "repeated-failure"],
     ),
-    "interactive-time-to-first-result": _nrql(
+    "interactive-time-to-first-result": _query(
         "interactive_replies", "baseline_required", "above", None, "14 days",
-        "percentile(seconds_to_first_result, 50)",
+        "approx_percentile_cont(seconds_to_first_result, 0.5)",
         "event_name = 'assistant_first_result'",
         "count(*)",
     ),
@@ -178,25 +185,25 @@ PINNED_GATES = {
             "repeated-failures", "listing-collapse",
         ],
     ),
-    "job-matches-source-unavailable": _nrql(
+    "job-matches-source-unavailable": _query(
         "job_source", "provisional", "above", 0, "7 days",
-        "filter(count(*), WHERE state IN ('no_source', 'source_disabled'))"
-        " / count(*)",
+        "count(*) FILTER (WHERE state IN ('no_source', 'source_disabled'))"
+        " * 1.0 / NULLIF(count(*), 0)",
         _JOB_MATCH_POLLS,
         "count(*)",
     ),
-    "assistant-ready-share": _nrql(
+    "assistant-ready-share": _query(
         "job_source", "baseline_required", "below", None, "7 days",
-        "filter(count(*), WHERE state = 'ready') / count(*)",
+        "count(*) FILTER (WHERE state = 'ready') * 1.0 / NULLIF(count(*), 0)",
         _ASSISTANT_POLLS,
         "count(*)",
     ),
-    "publication-outbox-age": _nrql(
+    "publication-outbox-age": _query(
         "publication", "baseline_required", "above", None, "24 hours",
         "max(outbox_oldest_age_seconds)", _OUTBOX_GAUGE, "sum(processed)",
         sample_where=_SWEEP_COMPLETED,
     ),
-    "publication-to-match-lag": _nrql(
+    "publication-to-match-lag": _query(
         "match_recompute", "baseline_required", "above", None, "14 days",
         "max(publication_lag_max_seconds)", _RECOMPUTE_LAG, "count(*)",
     ),
@@ -204,9 +211,10 @@ PINNED_GATES = {
         "match_recompute", "7 days", "matching_batch", "stage = 'match_recompute'",
         ["matching-backlog", "deadline-resource-pressure"],
     ),
-    "evidence-stale-share": _nrql(
+    "evidence-stale-share": _query(
         "organization_crawl", "baseline_required", "above", None, "24 hours",
-        "latest(evidence_stale_rows) / latest(accepted_evidence_rows)",
+        _latest("evidence_stale_rows") + " * 1.0 / NULLIF("
+        + _latest("accepted_evidence_rows") + ", 0)",
         "event_name = 'pipeline_health'",
         "sum(items_succeeded)",
         sample_where=_CRAWL_COMPLETED,
@@ -276,9 +284,10 @@ PINNED_ON_BREACH = {
 }
 
 
-def _alert(where: str, since: str, threshold: int, select: str = "count(*)") -> dict:
+def _alert(where: str, window: str, threshold: int, select: str = "count(*)") -> dict:
     return {
-        "nrql": f"SELECT {select}{FROM_CLAUSE}WHERE {where} SINCE {since} ago",
+        "sql": f"SELECT {select}{FROM_CLAUSE}WHERE {where}",
+        "window": window,
         "threshold": threshold,
         "operator": "above",
     }
@@ -317,7 +326,8 @@ PINNED_ALERTS = {
     "repeated-failures": _inventory_alert("repeated_failure_sources > 0"),
     "listing-collapse": _inventory_alert("collapsed_sources > 0"),
     "deadline-resource-pressure": _alert(
-        "event_name = 'matching_batch'", "30 minutes", 1, "sum(deadline_reached)"
+        "event_name = 'matching_batch'", "30 minutes", 1,
+        "count(*) FILTER (WHERE deadline_reached)",
     ),
     "matching-backlog": _alert(
         "event_name = 'matching_batch'", "30 minutes", 10, "sum(users_failed)"
@@ -332,8 +342,11 @@ PINNED_ALERTS = {
 #: cannot open in the ``job_source`` phase and no gate may count it as quiet.
 PINNED_UNGATED_ALERTS = {
     "no-recent-success": {
-        "nrql": "SELECT count(*) FROM CrankOperation WHERE"
-        " event_name = 'scheduled_run' AND status = 'succeeded' SINCE 6 hours ago",
+        "sql": "SELECT count(*) FROM crank_operation WHERE"
+        " event_name = 'scheduled_run' AND status = 'succeeded'",
+        "window": "6 hours",
+        # No scheduled job is enabled, so it would fire for ever.
+        "enabled": False,
         "threshold": 1,
         "operator": "below",
     },
@@ -381,6 +394,8 @@ def _gate_alert_problems(doc: dict) -> list:
         for key, value in pinned.items():
             if alert.get(key) != value:
                 problems.append(f"{name}: {key}")
+        if alert.get("enabled") is not pinned.get("enabled"):
+            problems.append(f"{name}: enabled")
         if alert.get("recovery") != PINNED_RECOVERY.get(name):
             problems.append(f"{name}: recovery")
     return problems
@@ -465,15 +480,22 @@ def _table_after(text: str, marker: str) -> list:
     return _table_rows("\n".join(lines[start:end]))[1:]
 
 
-def _split_query(nrql: str) -> tuple:
+def _split_query(query: str) -> tuple:
     """``(select expression, text from FROM onward)`` of a gate query."""
-    select, tail = nrql.split(FROM_CLAUSE, 1)
-    assert select.startswith("SELECT "), nrql
+    select, tail = query.split(FROM_CLAUSE, 1)
+    assert select.startswith("SELECT "), query
     return select[len("SELECT "):], tail
 
 
 def _is_ratio(gate: dict) -> bool:
-    return gate["kind"] == "nrql" and " / " in _split_query(gate["nrql"])[0]
+    return gate["kind"] == "sql" and " / NULLIF(" in _split_query(gate["sql"])[0]
+
+
+def _ratio_parts(select: str) -> tuple:
+    """``(numerator, denominator)`` of ``a * 1.0 / NULLIF(b, 0)``."""
+    match = re.fullmatch(r"(.+) \* 1\.0 / NULLIF\((.+), 0\)", select)
+    assert match, select
+    return match.group(1), match.group(2)
 
 
 def _checks(gate: dict, sample, value, window_clean: bool) -> tuple:
@@ -520,7 +542,7 @@ def _phase_decision(outcomes) -> str:
 
 
 def _matches(where: str, attributes: dict) -> bool:
-    """Evaluate the small NRQL ``WHERE`` subset the gate filters use."""
+    """Evaluate the small SQL ``WHERE`` subset the gate filters use."""
     for clause in where.split(" AND "):
         key, _, rest = clause.partition(" ")
         if rest == "IS NOT NULL":
@@ -555,7 +577,7 @@ def _observations(gate: dict, largest_sample: int = 6):
             values = (None,)
         elif _is_ratio(gate):
             values = tuple(k / sample for k in range(sample + 1))
-        elif gate["nrql"] == gate["sample_nrql"]:
+        elif gate["sql"] == gate["sample_sql"]:
             values = (sample,)
         else:
             values = (0, 1, 10**6)
@@ -578,10 +600,10 @@ def _locked(gate: dict, **overrides) -> dict:
     return locked
 
 
-def _nrql_enum_literals(nrql: str) -> list:
+def _enum_literals(query: str) -> list:
     """Every ``(key, literal)`` compared in a query, for ``=``, ``!=`` and ``IN``."""
-    pairs = [(key, value) for key, value in _ENUM_EQUALS.findall(nrql)]
-    for key, values in _ENUM_IN.findall(nrql):
+    pairs = [(key, value) for key, value in _ENUM_EQUALS.findall(query)]
+    for key, values in _ENUM_IN.findall(query):
         pairs.extend((key, value) for value in re.findall(r"'([^']*)'", values))
     return pairs
 
@@ -599,7 +621,7 @@ class ReleaseGateShapeTests(SimpleTestCase):
             with self.subTest(gate=gate["name"]):
                 self.assertTrue(COMMON_KEYS <= set(gate))
                 self.assertIn(gate["phase"], PHASE_IDS)
-                self.assertIn(gate["kind"], ("nrql", "alerts_quiet"))
+                self.assertIn(gate["kind"], ("sql", "alerts_quiet"))
                 self.assertIn(gate["status"], ("provisional", "baseline_required"))
                 for key in ("window", "on_breach", "runbook"):
                     self.assertTrue(str(gate[key]).strip(), key)
@@ -636,14 +658,13 @@ class ReleaseGateShapeTests(SimpleTestCase):
                     "window",
                 ):
                     self.assertEqual(gate[key], pinned[key], key)
-                since = f" SINCE {pinned['window']} ago"
-                if pinned["kind"] == "nrql":
-                    tail = f"{FROM_CLAUSE}WHERE {pinned['where']}{since}"
+                if pinned["kind"] == "sql":
+                    tail = f"{FROM_CLAUSE}WHERE {pinned['where']}"
                     sample_where = pinned["sample_where"] or pinned["where"]
-                    sample_tail = f"{FROM_CLAUSE}WHERE {sample_where}{since}"
-                    self.assertEqual(gate["nrql"], f"SELECT {pinned['select']}{tail}")
+                    sample_tail = f"{FROM_CLAUSE}WHERE {sample_where}"
+                    self.assertEqual(gate["sql"], f"SELECT {pinned['select']}{tail}")
                     self.assertEqual(
-                        gate["sample_nrql"],
+                        gate["sample_sql"],
                         f"SELECT {pinned['sample_select']}{sample_tail}",
                     )
                 else:
@@ -651,10 +672,10 @@ class ReleaseGateShapeTests(SimpleTestCase):
                     self.assertEqual(gate["signal_event"], pinned["signal_event"])
                     self.assertEqual(gate["signal_filter"], pinned["signal_filter"])
                     self.assertEqual(
-                        gate["sample_nrql"],
+                        gate["sample_sql"],
                         f"SELECT count(*){FROM_CLAUSE}WHERE event_name ="
                         f" '{pinned['signal_event']}' AND"
-                        f" {pinned['signal_filter']}{since}",
+                        f" {pinned['signal_filter']}",
                     )
 
     def test_operator_points_at_the_bad_direction(self):
@@ -667,16 +688,16 @@ class ReleaseGateShapeTests(SimpleTestCase):
     def test_reply_success_ratio_cannot_exceed_one(self):
         """Replied over attempted, not the inverse: the numerator is a subset."""
         gates = {gate["name"]: gate for gate in _gates()}
-        select = _split_query(gates["interactive-reply-success"]["nrql"])[0]
-        numerator, denominator = select.split(" / ")
+        select = _split_query(gates["interactive-reply-success"]["sql"])[0]
+        numerator, denominator = _ratio_parts(select)
         self.assertIn("'replied'", numerator)
         self.assertIn("'attempted'", denominator)
 
     def test_job_source_gate_leaves_out_the_six_hour_success_alert(self):
         """``no-recent-success`` opens routinely at a six-hour cadence."""
         doc = _load_yaml()
-        alerts = {alert["name"]: alert["nrql"] for alert in doc["alerts"]}
-        self.assertIn("SINCE 6 hours ago", alerts["no-recent-success"])
+        alerts = {alert["name"]: alert for alert in doc["alerts"]}
+        self.assertEqual(alerts["no-recent-success"]["window"], "6 hours")
         pipeline = (REPO_ROOT / "deploy" / "cronjob-job-pipeline.yaml").read_text(
             encoding="utf-8"
         )
@@ -684,15 +705,15 @@ class ReleaseGateShapeTests(SimpleTestCase):
         for gate in _gates():
             self.assertNotIn("no-recent-success", gate.get("alerts", []))
 
-    def test_nrql_gates_carry_query_fields(self):
-        gates = [gate for gate in _gates() if gate["kind"] == "nrql"]
+    def test_sql_gates_carry_query_fields(self):
+        gates = [gate for gate in _gates() if gate["kind"] == "sql"]
         self.assertTrue(gates)
         for gate in gates:
             with self.subTest(gate=gate["name"]):
-                self.assertTrue(NRQL_KEYS <= set(gate))
+                self.assertTrue(SQL_KEYS <= set(gate))
                 self.assertIn(gate["event"], monitoring.EVENT_NAMES)
-                self.assertIn("FROM CrankOperation", gate["nrql"])
-                self.assertIn(f"event_name = '{gate['event']}'", gate["nrql"])
+                self.assertIn(FROM_CLAUSE, gate["sql"])
+                self.assertIn(f"event_name = '{gate['event']}'", gate["sql"])
                 self.assertNotIn("signal_event", gate)
                 self.assertNotIn("policy_confirmed", gate)
 
@@ -701,7 +722,7 @@ class ReleaseGateShapeTests(SimpleTestCase):
             with self.subTest(gate=gate["name"]):
                 self.assertIn(gate["operator"], ("above", "below"))
                 self.assertIn(type(gate["threshold"]), (int, float, type(None)))
-                self.assertIn(FROM_CLAUSE, gate["sample_nrql"])
+                self.assertIn(FROM_CLAUSE, gate["sample_sql"])
 
     def test_no_sample_floor_is_set_before_a_gate_is_locked(self):
         """A floor of 1 lets one lucky event pass, so none is invented here.
@@ -715,39 +736,39 @@ class ReleaseGateShapeTests(SimpleTestCase):
                 self.assertIn(gate["status"], ("provisional", "baseline_required"))
                 self.assertIsNone(gate["min_sample"])
 
-    def test_window_matches_the_since_clause_of_every_query(self):
+    def test_the_window_is_a_field_and_no_query_bounds_time(self):
+        """``window`` is the range searched; a second bound could disagree."""
         for gate in _gates():
-            queries = [gate["sample_nrql"]]
-            if gate["kind"] == "nrql":
-                queries.append(gate["nrql"])
+            queries = [gate["sample_sql"]]
+            if gate["kind"] == "sql":
+                queries.append(gate["sql"])
             for query in queries:
                 with self.subTest(gate=gate["name"], query=query):
                     self.assertRegex(gate["window"], r"^[1-9][0-9]* (hours|days)$")
-                    self.assertEqual(query.count("SINCE"), 1)
-                    self.assertTrue(query.endswith(f" SINCE {gate['window']} ago"))
+                    self.assertNotRegex(query, r"(?i)\bSINCE\b|\binterval\b|_timestamp\s*[<>]")
 
     def test_sample_query_counts_what_the_gate_reads(self):
         """Ratio: the denominator. Otherwise: the events behind the value."""
         for gate in _gates():
-            if gate["kind"] != "nrql":
+            if gate["kind"] != "sql":
                 continue
             with self.subTest(gate=gate["name"]):
-                select, tail = _split_query(gate["nrql"])
-                sample_select, sample_tail = _split_query(gate["sample_nrql"])
+                select, tail = _split_query(gate["sql"])
+                sample_select, sample_tail = _split_query(gate["sample_sql"])
                 if gate["name"] in ACTIVITY_SAMPLES:
                     self.assertNotEqual(sample_tail, tail)
                     self.assertNotIn(
-                        f"event_name = '{gate['event']}'", gate["sample_nrql"]
+                        f"event_name = '{gate['event']}'", gate["sample_sql"]
                     )
                     expected_select = ACTIVITY_SAMPLES[gate["name"]]
                     self.assertEqual(sample_select, expected_select)
                     continue
                 self.assertEqual(sample_tail, tail)
                 if _is_ratio(gate):
-                    self.assertEqual(sample_select, select.split(" / ", 1)[1])
+                    self.assertEqual(sample_select, _ratio_parts(select)[1])
                 else:
                     self.assertEqual(sample_select, "count(*)")
-                self.assertNotEqual(gate["sample_nrql"], gate["nrql"])
+                self.assertNotEqual(gate["sample_sql"], gate["sql"])
 
     def test_alerts_quiet_gates_name_existing_alerts(self):
         alert_names = {alert["name"] for alert in _load_yaml()["alerts"]}
@@ -758,7 +779,7 @@ class ReleaseGateShapeTests(SimpleTestCase):
                 self.assertTrue(gate["alerts"])
                 self.assertEqual(len(gate["alerts"]), len(set(gate["alerts"])))
                 self.assertTrue(set(gate["alerts"]) <= alert_names)
-                self.assertNotIn("nrql", gate)
+                self.assertNotIn("sql", gate)
                 self.assertNotIn("event", gate)
                 self.assertTrue(QUIET_KEYS <= set(gate))
                 self.assertEqual((gate["operator"], gate["threshold"]), ("above", 0))
@@ -771,7 +792,7 @@ class ReleaseGateShapeTests(SimpleTestCase):
         phase emits with a measurement — and stays unconfirmed until the
         owner checks the alert policy exists (the repository wires none).
         """
-        alerts = {alert["name"]: alert["nrql"] for alert in _load_yaml()["alerts"]}
+        alerts = {alert["name"]: alert["sql"] for alert in _load_yaml()["alerts"]}
         for gate in _gates():
             if gate["kind"] != "alerts_quiet":
                 continue
@@ -786,9 +807,9 @@ class ReleaseGateShapeTests(SimpleTestCase):
                 self.assertTrue(reading, signal)
                 self.assertTrue(gate["signal_filter"].strip())
                 self.assertEqual(
-                    gate["sample_nrql"],
+                    gate["sample_sql"],
                     f"SELECT count(*){FROM_CLAUSE}WHERE event_name = '{signal}'"
-                    f" AND {gate['signal_filter']} SINCE {gate['window']} ago",
+                    f" AND {gate['signal_filter']}",
                 )
                 self.assertIs(gate["policy_confirmed"], False)
 
@@ -842,9 +863,9 @@ class ReleaseGateShapeTests(SimpleTestCase):
             alert(doc, "cost-limit")["threshold"] = 1000
 
         def zero_listings(doc):
-            alert(doc, "zero-active-listings")["nrql"] = alert(
+            alert(doc, "zero-active-listings")["sql"] = alert(
                 doc, "zero-active-listings"
-            )["nrql"].replace("enabled_sources > 0", "enabled_sources > 9999")
+            )["sql"].replace("enabled_sources > 0", "enabled_sources > 9999")
 
         def operator(doc):
             alert(doc, "matching-backlog")["operator"] = "below"
@@ -875,11 +896,17 @@ class ReleaseGateShapeTests(SimpleTestCase):
         def uncounted_rejections(doc):
             gate(doc, "job-source-alerts-quiet")["alerts"].append("rejection-spike")
 
+        def narrower_window(doc):
+            alert(doc, "stale-inventory")["window"] = "1 minute"
+
+        def switched_off(doc):
+            alert(doc, "cost-limit")["enabled"] = False
+
         original = _load_yaml()
         for mutate in (
             cost_limit, zero_listings, operator, expand_anyway, no_action,
             drop_alert, remove_definition, no_recovery, waved_off, silent_alert,
-            uncounted_rejections,
+            uncounted_rejections, narrower_window, switched_off,
         ):
             doc = copy.deepcopy(original)
             mutate(doc)
@@ -932,12 +959,11 @@ class ReleaseGateEvaluationTests(SimpleTestCase):
         gate = gates["job-matches-source-unavailable"]
         self.assertTrue(_is_ratio(gate))
         self.assertIn(
-            "filter(count(*), WHERE state IN ('no_source', 'source_disabled'))"
-            " / count(*)",
-            gate["nrql"],
+            "count(*) FILTER (WHERE state IN ('no_source', 'source_disabled'))",
+            gate["sql"],
         )
-        self.assertIn("surface = 'job_matches'", gate["sample_nrql"])
-        self.assertNotIn("no_source", gate["sample_nrql"])
+        self.assertIn("surface = 'job_matches'", gate["sample_sql"])
+        self.assertNotIn("no_source", gate["sample_sql"])
         locked = _locked(gate)
         self.assertEqual(_outcome(locked, 0, None), "hold")
         self.assertEqual(_outcome(locked, 5, 0.0), "pass")
@@ -946,15 +972,51 @@ class ReleaseGateEvaluationTests(SimpleTestCase):
     def test_a_count_of_only_bad_events_could_never_pass(self):
         """The shape this gate first had: the value was its own sample."""
         query = (
-            "SELECT count(*) FROM CrankOperation WHERE event_name ="
+            "SELECT count(*) FROM crank_operation WHERE event_name ="
             " 'availability_state' AND surface = 'job_matches' AND state IN"
-            " ('no_source', 'source_disabled') SINCE 7 days ago"
+            " ('no_source', 'source_disabled')"
         )
         gate = {
-            "kind": "nrql", "nrql": query, "sample_nrql": query,
+            "kind": "sql", "sql": query, "sample_sql": query,
             "operator": "above", "threshold": 0, "min_sample": 1,
         }
         self.assertEqual(_outcomes(gate), {"hold", "breach"})
+
+    def test_alerts_quiet_holds_without_alert_history(self):
+        """No history is no value, whatever was locked and confirmed."""
+        for gate in _gates():
+            if gate["kind"] != "alerts_quiet":
+                continue
+            with self.subTest(gate=gate["name"]):
+                self.assertEqual(_outcome(_locked(gate), 10**6, None), "hold")
+
+    def test_the_documented_empty_answers_cover_every_gate(self):
+        """docs/monitoring.md says what each gate answers with nothing to read."""
+        rows = _table_after(
+            MONITORING_DOC.read_text(encoding="utf-8"),
+            "**What a query answers when there is nothing to read.**",
+        )
+        gates = _gates()
+        self.assertEqual(
+            [row[0].strip("`") for row in rows], [gate["name"] for gate in gates]
+        )
+        for gate, (_, value, sample, missing, outcome) in zip(gates, rows):
+            with self.subTest(gate=gate["name"]):
+                # A ``sum`` over nothing has no value; a ``count`` is 0.
+                select = _split_query(gate["sample_sql"])[0]
+                self.assertEqual(
+                    sample, "no value" if select.startswith("sum(") else "0"
+                )
+                self.assertEqual(
+                    value,
+                    "no value without alert history"
+                    if gate["kind"] == "alerts_quiet"
+                    else "no value",
+                )
+                self.assertTrue(missing)
+                self.assertEqual(outcome, "hold")
+                observed = None if sample == "no value" else int(sample)
+                self.assertEqual(_outcome(_locked(gate), observed, None), outcome)
 
     def test_alerts_quiet_holds_without_signal_or_confirmed_policy(self):
         for gate in _gates():
@@ -1058,7 +1120,7 @@ class EvaluationProcedureDocTests(SimpleTestCase):
             " `signal_filter`",
             "**open at any time in the window**",
             "An alert that was already open when the window started counts.",
-            "read from the alerting tool's incident history",
+            "read from OpenObserve's alert history",
             "**A clean window.**",
             "at least `window` has passed since the phase's post-merge check"
             " succeeded",
@@ -1159,13 +1221,13 @@ class EvaluationProcedureDocTests(SimpleTestCase):
 class ReleaseGateTelemetryTests(TestCase):
     """Gate queries only compare enum keys against registered values."""
 
-    def test_nrql_enum_literals_are_registered(self):
+    def test_gate_enum_literals_are_registered(self):
         registry = monitoring.enum_values()
         checked = 0
         for gate in _gates():
-            if gate["kind"] != "nrql":
+            if gate["kind"] != "sql":
                 continue
-            for key, value in _nrql_enum_literals(gate["nrql"]):
+            for key, value in _enum_literals(gate["sql"]):
                 if key not in monitoring._ENUM_KEYS:
                     continue
                 with self.subTest(gate=gate["name"], key=key, value=value):
@@ -1177,7 +1239,7 @@ class ReleaseGateTelemetryTests(TestCase):
         registry = monitoring.enum_values()
         checked = 0
         for gate in _gates():
-            for key, value in _nrql_enum_literals(gate["sample_nrql"]):
+            for key, value in _enum_literals(gate["sample_sql"]):
                 if key not in monitoring._ENUM_KEYS:
                     continue
                 with self.subTest(gate=gate["name"], key=key, value=value):
@@ -1189,7 +1251,7 @@ class ReleaseGateTelemetryTests(TestCase):
         """The floor of a quiet gate cannot be met by events that prove nothing.
 
         Each payload is passed through the telemetry sanitizer, so the filter
-        is evaluated on what New Relic would actually receive.
+        is evaluated on what OpenObserve would actually receive.
         """
         gates = {gate["name"]: gate for gate in _gates()}
         cases = {
@@ -1247,20 +1309,20 @@ class ReleaseGateTelemetryTests(TestCase):
         recompute = dict(pipeline, stage="match_recompute")
         unmeasured = dict(recompute, publication_lag_count=0)
         for name in ("publication-to-match-lag", "matching-alerts-quiet"):
-            for query in (gates[name].get("nrql"), gates[name]["sample_nrql"]):
+            for query in (gates[name].get("sql"), gates[name]["sample_sql"]):
                 if query is None:
                     continue
-                where = query.split(" WHERE ", 1)[1].split(" SINCE ")[0]
+                where = query.split(" WHERE ", 1)[1]
                 with self.subTest(gate=name, where=where):
                     self.assertFalse(_matches(where, pipeline))
                     self.assertTrue(_matches(where, recompute))
-        lag = gates["publication-to-match-lag"]["nrql"]
-        where = lag.split(" WHERE ", 1)[1].split(" SINCE ")[0]
+        lag = gates["publication-to-match-lag"]["sql"]
+        where = lag.split(" WHERE ", 1)[1]
         self.assertFalse(_matches(where, unmeasured))
 
     def test_degraded_health_events_carry_no_outbox_reading(self):
         gate = {g["name"]: g for g in _gates()}["publication-outbox-age"]
-        where = gate["nrql"].split(" WHERE ", 1)[1].split(" SINCE ")[0]
+        where = gate["sql"].split(" WHERE ", 1)[1]
         healthy = monitoring.event_attributes(
             "pipeline_health", {"healthy": True, "outbox_oldest_age_seconds": 0}
         )
@@ -1273,9 +1335,9 @@ class ReleaseGateTelemetryTests(TestCase):
     def test_outbox_gate_needs_a_consumer_that_worked(self):
         """An empty outbox reads 0 on every probe tick, with the consumer off."""
         gate = {g["name"]: g for g in _gates()}["publication-outbox-age"]
-        self.assertIn("max(outbox_oldest_age_seconds)", gate["nrql"])
-        self.assertNotIn("latest(", gate["nrql"])
-        where = gate["sample_nrql"].split(" WHERE ", 1)[1].split(" SINCE ")[0]
+        self.assertIn("max(outbox_oldest_age_seconds)", gate["sql"])
+        self.assertNotIn("last_value(", gate["sql"])
+        where = gate["sample_sql"].split(" WHERE ", 1)[1]
         probe = monitoring.event_attributes(
             "pipeline_health", {"healthy": True, "outbox_oldest_age_seconds": 0}
         )
@@ -1294,7 +1356,7 @@ class ReleaseGateTelemetryTests(TestCase):
     def test_evidence_gate_needs_a_crawl_in_its_window(self):
         """The accepted-row stock exists before the phase starts."""
         gate = {g["name"]: g for g in _gates()}["evidence-stale-share"]
-        where = gate["sample_nrql"].split(" WHERE ", 1)[1].split(" SINCE ")[0]
+        where = gate["sample_sql"].split(" WHERE ", 1)[1]
         stock = monitoring.event_attributes(
             "pipeline_health", {"healthy": True, "accepted_evidence_rows": 7}
         )
@@ -1320,7 +1382,7 @@ class ReleaseGateTelemetryTests(TestCase):
         self.assertTrue(_matches(where, crawl))
         # The crawler reports ``completed`` for an empty or wholly rejected
         # fetch; the sample is the sum of what was persisted, so those add 0.
-        self.assertIn("sum(items_succeeded)", gate["sample_nrql"])
+        self.assertIn("sum(items_succeeded)", gate["sample_sql"])
         self.assertEqual(crawl["items_succeeded"], 2)
         empty = monitoring.event_attributes(
             "source_stage",
@@ -1337,9 +1399,9 @@ class ReleaseGateTelemetryTests(TestCase):
     def test_ready_share_floor_is_not_met_by_one_account_polling(self):
         """300 polls by one signed-in account are one event per cache period."""
         gate = {g["name"]: g for g in _gates()}["assistant-ready-share"]
-        where = gate["sample_nrql"].split(" WHERE ", 1)[1].split(" SINCE ")[0]
+        where = gate["sample_sql"].split(" WHERE ", 1)[1]
         self.assertEqual(
-            _split_query(gate["nrql"])[1], _split_query(gate["sample_nrql"])[1]
+            _split_query(gate["sql"])[1], _split_query(gate["sample_sql"])[1]
         )
         user = get_user_model().objects.create_user("poller", password="not-real-492")
         self.client.force_login(user)
@@ -1361,7 +1423,7 @@ class ReleaseGateTelemetryTests(TestCase):
 
     def test_literal_parser_reads_equals_not_equals_and_in(self):
         self.assertEqual(
-            _nrql_enum_literals(
+            _enum_literals(
                 "WHERE event_name = 'x' AND state != 'a' AND state IN ('b', 'c')"
             ),
             [("event_name", "x"), ("state", "a"), ("state", "b"), ("state", "c")],
@@ -1371,10 +1433,10 @@ class ReleaseGateTelemetryTests(TestCase):
         """Two queries are written to stay correct across #543."""
         gates = {gate["name"]: gate for gate in _gates()}
         self.assertIn(
-            "publication_lag_count > 0", gates["publication-to-match-lag"]["nrql"]
+            "publication_lag_count > 0", gates["publication-to-match-lag"]["sql"]
         )
         self.assertIn(
-            "state != 'signed_out'", gates["assistant-ready-share"]["nrql"]
+            "state != 'signed_out'", gates["assistant-ready-share"]["sql"]
         )
 
 
@@ -1388,16 +1450,16 @@ class GateStatesBelongToTheirPhaseTests(TestCase):
     }
 
     def _numerator_states(self, gate: dict) -> list:
-        select = _split_query(gate["nrql"])[0]
+        select = _split_query(gate["sql"])[0]
         numerator = select.split(" / ")[0]
-        return [value for key, value in _nrql_enum_literals(numerator) if key == "state"]
+        return [value for key, value in _enum_literals(numerator) if key == "state"]
 
     def test_every_state_a_gate_counts_is_mapped_to_that_gate_s_phase(self):
         checked = 0
         for gate in _gates():
             if gate.get("event") != "availability_state":
                 continue
-            surface = dict(_nrql_enum_literals(gate["nrql"]))["surface"]
+            surface = dict(_enum_literals(gate["sql"]))["surface"]
             states = self._numerator_states(gate)
             self.assertTrue(states, gate["name"])
             for state in states:
@@ -1650,7 +1712,7 @@ class RolloutDocReleaseSectionTests(SimpleTestCase):
             "`release_verdict`",
             "crank-healthcheck",
             "**No gate can pass today.**",
-            "nothing in it creates the alert policy",
+            "but only once an alert destination named `owner` exists",
             "Alert policy check",
             "nothing schedules the drain",
             "no CronJob in `k8s/` or `deploy/` runs it",
@@ -2185,7 +2247,7 @@ class RunbookDurableEnablementTests(SimpleTestCase):
             "A `kubectl patch` of `suspend` is reverted by the next deploy.",
             "**Never put a credential in the `crank-agent-config` ConfigMap or in"
             " any file in the repository.**",
-            "nothing in the repository creates the alert policy",
+            "creates them only once an alert destination named `owner` exists",
         ):
             self.assertIn(phrase, initial)
         scheduling = " ".join(self._text(self.RUNBOOKS[1]).split())
@@ -2620,7 +2682,7 @@ class UsabilityValidationDocTests(SimpleTestCase):
                     self.assertEqual(row[4], "not confirmed")
                 else:
                     sample_event = re.search(
-                        r"event_name = '([a-z_]+)'", gate["sample_nrql"]
+                        r"event_name = '([a-z_]+)'", gate["sample_sql"]
                     ).group(1)
                     self.assertIn(f"`{sample_event}`", row[1])
                     self.assertEqual(row[4], "—")
@@ -3052,9 +3114,9 @@ PINNED_TEXT = {
         '"Exist" means more than a name: the alert\'s query, threshold and window'
         " equal its entry under `alerts:` in `docs/monitoring.yaml`, and it has"
         " been seen to open once.",
-        "**Open: does `deadline-resource-pressure` ever open?**",
-        "Until then `matching-alerts-quiet` is not evidence about deadline"
-        " pressure.",
+        "**Answered: `deadline-resource-pressure` can open.**",
+        "until it has been done on the production server,"
+        " `matching-alerts-quiet` is not evidence about deadline pressure.",
     ),
     "docs/rollout-gates.md": (
         "| `shell` | Playwright Django workflow green on the release SHA;"
@@ -3102,8 +3164,8 @@ PINNED_TEXT = {
         " `items_failed`, which the job pipeline's `source_stage` events do not"
         " carry, so it cannot open in this phase.",
         "a same-named alert with another threshold does not satisfy it.",
-        "Whether the alerting tool sums it to a non-zero number is not tested"
-        " here; the owner's \"seen to open once\" check settles it",
+        "the owner's \"seen to open once\" check still applies on the"
+        " production server",
         "which is sent as a boolean.",
         "`0` turns that ceiling off",
         "can never open",
@@ -3124,8 +3186,9 @@ PINNED_TEXT = {
         "A window with no sweep or crawl holds",
         "No quiet gate names `rejection-spike`:",
         "and it has been seen to open once.",
-        "whether the alerting tool sums it to a non-zero number is not tested"
-        " here",
+        "counts the events with `deadline_reached = true`",
+        "**the alert history is empty and the three `alerts_quiet` gates"
+        " hold**. An empty history is no value, never 0,",
         "`evidence-stale-share` samples `sum(items_succeeded)` over completed"
         " `company_profile_crawl` stages",
         "that 24-hour window is the only limit on what `max()` sees",
@@ -3298,8 +3361,8 @@ REVIEWED_INVERSIONS = (
     ("docs/runbook-initial-crawl.md",
      "The repository is public.", "The repository is private."),
     ("docs/rollout-gates.md",
-     "is not tested here; the owner's \"seen to open once\" check settles it",
-     "was tested here; no check is needed"),
+     "the owner's \"seen to open once\" check still applies",
+     "no check is needed"),
     ("docs/rollout-gates.md",
      "which is sent as a boolean.", "which is sent as a number."),
     ("docs/rollout-gates.md", "can never open", "can still open"),
@@ -3307,8 +3370,10 @@ REVIEWED_INVERSIONS = (
     ("docs/monitoring.md",
      "and it has been seen to open once.", "and nothing more is checked."),
     ("docs/monitoring.md",
-     "whether the alerting tool sums it to a non-zero number is not tested here",
-     "whether the alerting tool sums it to a non-zero number is tested here"),
+     "counts the events with `deadline_reached = true`",
+     "sums `deadline_reached`"),
+    ("docs/monitoring.md",
+     "An empty history is no value, never 0,", "An empty history counts as 0,"),
     ("docs/monitoring.md",
      "`evidence-stale-share` samples `sum(items_succeeded)` over completed",
      "`evidence-stale-share` samples the accepted rows over completed"),

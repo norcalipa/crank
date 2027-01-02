@@ -36,95 +36,157 @@ facets:
   - decision
   - origin
   - status
+# Every query below is SQL for the self-hosted OpenObserve. `CrankOperation`
+# events are in the `crank_operation` log stream, whose typed fields are in
+# ops/openobserve/streams.yml. A query holds no time range: `window` is the
+# range to search (the time picker in the web page), ending now.
 widgets:
   - name: Last successful scheduled run
-    nrql: >-
-      SELECT latest(timestamp) FROM CrankOperation WHERE event_name = 'scheduled_run'
-      AND status = 'succeeded' SINCE 7 days ago
+    sql: >-
+      SELECT max(_timestamp) AS last_success FROM crank_operation WHERE event_name =
+      'scheduled_run' AND status = 'succeeded'
+    window: 7 days
   - name: Run duration and throughput
-    nrql: >-
-      SELECT average(duration_ms), count(*) FROM CrankOperation
-      WHERE event_name = 'scheduled_run' FACET run_type TIMESERIES SINCE 24 hours ago
+    sql: >-
+      SELECT histogram(_timestamp, '1 hour') AS time_bucket, run_type, avg(duration_ms)
+      AS average_duration_ms, count(*) AS runs FROM crank_operation WHERE event_name =
+      'scheduled_run' GROUP BY time_bucket, run_type ORDER BY time_bucket
+    window: 24 hours
   - name: Failures by reason and source stage
-    nrql: >-
-      SELECT count(*) FROM CrankOperation WHERE status = 'failed'
-      FACET event_name, stage, source_key, reason_code SINCE 24 hours ago
+    sql: >-
+      SELECT event_name, stage, source_key, reason_code, count(*) AS failures FROM
+      crank_operation WHERE status = 'failed' GROUP BY event_name, stage, source_key,
+      reason_code
+    window: 24 hours
   - name: Source freshness
-    nrql: >-
-      SELECT latest(freshness_seconds) FROM CrankOperation
-      WHERE event_name = 'source_stage' FACET source_key SINCE 24 hours ago
+    sql: >-
+      SELECT source_key, last_value(freshness_seconds ORDER BY _timestamp) FILTER (WHERE
+      freshness_seconds IS NOT NULL) AS freshness_seconds FROM crank_operation WHERE
+      event_name = 'source_stage' GROUP BY source_key
+    window: 24 hours
   - name: Job inventory health
-    nrql: >-
-      SELECT latest(sources_total), latest(enabled_sources), latest(active_listings),
-      latest(stale_sources), latest(repeated_failure_sources), latest(collapsed_sources),
-      latest(unregistered_adapter_sources)
-      FROM CrankOperation WHERE event_name = 'inventory_health' SINCE 24 hours ago
+    sql: >-
+      SELECT last_value(sources_total ORDER BY _timestamp) FILTER (WHERE sources_total
+      IS NOT NULL) AS sources_total, last_value(enabled_sources ORDER BY _timestamp)
+      FILTER (WHERE enabled_sources IS NOT NULL) AS enabled_sources,
+      last_value(active_listings ORDER BY _timestamp) FILTER (WHERE active_listings IS
+      NOT NULL) AS active_listings, last_value(stale_sources ORDER BY _timestamp) FILTER
+      (WHERE stale_sources IS NOT NULL) AS stale_sources,
+      last_value(repeated_failure_sources ORDER BY _timestamp) FILTER (WHERE
+      repeated_failure_sources IS NOT NULL) AS repeated_failure_sources,
+      last_value(collapsed_sources ORDER BY _timestamp) FILTER (WHERE collapsed_sources
+      IS NOT NULL) AS collapsed_sources, last_value(unregistered_adapter_sources ORDER
+      BY _timestamp) FILTER (WHERE unregistered_adapter_sources IS NOT NULL) AS
+      unregistered_adapter_sources FROM crank_operation WHERE event_name =
+      'inventory_health'
+    window: 24 hours
   - name: Estimated cost and token throughput
-    nrql: >-
-      SELECT sum(estimated_cost_usd), sum(total_tokens), count(*)
-      FROM CrankOperation WHERE event_name = 'interactive_call' SINCE 24 hours ago
+    sql: >-
+      SELECT sum(estimated_cost_usd) AS estimated_cost_usd, sum(total_tokens) AS
+      total_tokens, count(*) AS calls FROM crank_operation WHERE event_name =
+      'interactive_call'
+    window: 24 hours
   - name: Assistant turn quality
-    nrql: >-
-      SELECT count(*), average(tools_called), sum(cited_ids_count)
-      FROM CrankOperation WHERE event_name = 'job_search_turn' SINCE 24 hours ago
+    sql: >-
+      SELECT count(*) AS turns, avg(tools_called) AS average_tools_called,
+      sum(cited_ids_count) AS cited_ids_count FROM crank_operation WHERE event_name =
+      'job_search_turn'
+    window: 24 hours
   - name: Tool invocation volume
-    nrql: >-
-      SELECT count(*) FROM CrankOperation
-      WHERE event_name = 'job_search_tool_invocation' FACET tool SINCE 24 hours ago
+    sql: >-
+      SELECT tool, count(*) AS invocations FROM crank_operation WHERE event_name =
+      'job_search_tool_invocation' GROUP BY tool
+    window: 24 hours
   - name: Helpfulness gaps
-    nrql: >-
-      SELECT count(*), average(turns_without_result)
-      FROM CrankOperation WHERE event_name = 'job_search_helpfulness_gap' SINCE 7 days ago
+    sql: >-
+      SELECT count(*) AS gaps, avg(turns_without_result) AS average_turns_without_result
+      FROM crank_operation WHERE event_name = 'job_search_helpfulness_gap'
+    window: 7 days
   - name: Listing lifecycle closure and retention
-    nrql: >-
-      SELECT sum(listings_closed), sum(listings_expired), sum(listings_deleted)
-      FROM CrankOperation WHERE event_name = 'source_stage'
-      FACET source_key, reason_code SINCE 24 hours ago
+    sql: >-
+      SELECT source_key, reason_code, sum(listings_closed) AS listings_closed,
+      sum(listings_expired) AS listings_expired, sum(listings_deleted) AS
+      listings_deleted FROM crank_operation WHERE event_name = 'source_stage' GROUP BY
+      source_key, reason_code
+    window: 24 hours
   - name: Deadline, rejection, and backlog pressure
-    nrql: >-
-      SELECT sum(deadline_reached), sum(items_failed), sum(users_failed),
-      sum(matches_persisted) FROM CrankOperation WHERE event_name = 'matching_batch'
-      SINCE 24 hours ago
+    sql: >-
+      SELECT count(*) FILTER (WHERE deadline_reached) AS deadline_reached,
+      sum(items_failed) AS items_failed, sum(users_failed) AS users_failed,
+      sum(matches_persisted) AS matches_persisted FROM crank_operation WHERE event_name
+      = 'matching_batch'
+    window: 24 hours
   - name: Source freshness scheduling pressure
-    nrql: >-
-      SELECT latest(sources_eligible), sum(sources_deferred), sum(sources_skipped),
-      max(oldest_source_age_hours), sum(deferred_backoff), sum(skipped_fresh),
-      sum(skipped_policy), max(oldest_due_age_hours)
-      FROM CrankOperation WHERE event_name = 'scheduled_run'
-      SINCE 24 hours ago
+    sql: >-
+      SELECT last_value(sources_eligible ORDER BY _timestamp) FILTER (WHERE
+      sources_eligible IS NOT NULL) AS sources_eligible, sum(sources_deferred) AS
+      sources_deferred, sum(sources_skipped) AS sources_skipped,
+      max(oldest_source_age_hours) AS oldest_source_age_hours, sum(deferred_backoff) AS
+      deferred_backoff, sum(skipped_fresh) AS skipped_fresh, sum(skipped_policy) AS
+      skipped_policy, max(oldest_due_age_hours) AS oldest_due_age_hours FROM
+      crank_operation WHERE event_name = 'scheduled_run'
+    window: 24 hours
   - name: Assistant turn funnel
-    nrql: >-
-      SELECT count(*) FROM CrankOperation WHERE event_name = 'assistant_turn'
-      FACET phase, failure_stage, reason_code SINCE 7 days ago
+    sql: >-
+      SELECT phase, failure_stage, reason_code, count(*) AS turns FROM crank_operation
+      WHERE event_name = 'assistant_turn' GROUP BY phase, failure_stage, reason_code
+    window: 7 days
   - name: Assistant availability states
-    nrql: >-
-      SELECT count(*) FROM CrankOperation WHERE event_name = 'availability_state'
-      FACET surface, state SINCE 7 days ago
+    sql: >-
+      SELECT surface, state, count(*) AS events FROM crank_operation WHERE event_name =
+      'availability_state' GROUP BY surface, state
+    window: 7 days
   - name: Time to first result
-    nrql: >-
-      SELECT percentile(seconds_to_first_result, 50, 90), average(turns_to_first_result)
-      FROM CrankOperation WHERE event_name = 'assistant_first_result' SINCE 14 days ago
+    sql: >-
+      SELECT approx_percentile_cont(seconds_to_first_result, 0.5) AS seconds_p50,
+      approx_percentile_cont(seconds_to_first_result, 0.9) AS seconds_p90,
+      avg(turns_to_first_result) AS average_turns FROM crank_operation WHERE event_name
+      = 'assistant_first_result'
+    window: 14 days
   - name: Preference decisions
-    nrql: >-
-      SELECT count(*) FROM CrankOperation WHERE event_name = 'preference_decision'
-      FACET decision, origin, status SINCE 7 days ago
+    sql: >-
+      SELECT decision, origin, status, count(*) AS decisions FROM crank_operation WHERE
+      event_name = 'preference_decision' GROUP BY decision, origin, status
+    window: 7 days
   - name: Publication-to-match lag
-    nrql: >-
-      SELECT max(publication_lag_max_seconds), sum(publication_lag_count)
-      FROM CrankOperation WHERE event_name = 'matching_batch' SINCE 14 days ago
+    sql: >-
+      SELECT max(publication_lag_max_seconds) AS publication_lag_max_seconds,
+      sum(publication_lag_count) AS publication_lag_count FROM crank_operation WHERE
+      event_name = 'matching_batch'
+    window: 14 days
   - name: Pipeline backlog and evidence freshness gauges
-    nrql: >-
-      SELECT latest(queued_runs), latest(oldest_queued_age_seconds), latest(outbox_pending),
-      latest(outbox_oldest_age_seconds), latest(observations_pending),
-      latest(unresolved_employers), latest(users_without_generation),
-      latest(accepted_evidence_rows), latest(evidence_stale_rows),
-      latest(evidence_oldest_verified_days), latest(organizations_with_evidence),
-      latest(organizations_active) FROM CrankOperation
-      WHERE event_name = 'pipeline_health' SINCE 24 hours ago
+    sql: >-
+      SELECT last_value(queued_runs ORDER BY _timestamp) FILTER (WHERE queued_runs IS
+      NOT NULL) AS queued_runs, last_value(oldest_queued_age_seconds ORDER BY
+      _timestamp) FILTER (WHERE oldest_queued_age_seconds IS NOT NULL) AS
+      oldest_queued_age_seconds, last_value(outbox_pending ORDER BY _timestamp) FILTER
+      (WHERE outbox_pending IS NOT NULL) AS outbox_pending,
+      last_value(outbox_oldest_age_seconds ORDER BY _timestamp) FILTER (WHERE
+      outbox_oldest_age_seconds IS NOT NULL) AS outbox_oldest_age_seconds,
+      last_value(observations_pending ORDER BY _timestamp) FILTER (WHERE
+      observations_pending IS NOT NULL) AS observations_pending,
+      last_value(unresolved_employers ORDER BY _timestamp) FILTER (WHERE
+      unresolved_employers IS NOT NULL) AS unresolved_employers,
+      last_value(users_without_generation ORDER BY _timestamp) FILTER (WHERE
+      users_without_generation IS NOT NULL) AS users_without_generation,
+      last_value(accepted_evidence_rows ORDER BY _timestamp) FILTER (WHERE
+      accepted_evidence_rows IS NOT NULL) AS accepted_evidence_rows,
+      last_value(evidence_stale_rows ORDER BY _timestamp) FILTER (WHERE
+      evidence_stale_rows IS NOT NULL) AS evidence_stale_rows,
+      last_value(evidence_oldest_verified_days ORDER BY _timestamp) FILTER (WHERE
+      evidence_oldest_verified_days IS NOT NULL) AS evidence_oldest_verified_days,
+      last_value(organizations_with_evidence ORDER BY _timestamp) FILTER (WHERE
+      organizations_with_evidence IS NOT NULL) AS organizations_with_evidence,
+      last_value(organizations_active ORDER BY _timestamp) FILTER (WHERE
+      organizations_active IS NOT NULL) AS organizations_active FROM crank_operation
+      WHERE event_name = 'pipeline_health'
+    window: 24 hours
   - name: Publication sweep
-    nrql: >-
-      SELECT count(*), sum(processed), sum(keys_deleted), max(outbox_oldest_age_seconds)
-      FROM CrankOperation WHERE event_name = 'publication_sweep' FACET status SINCE 24 hours ago
+    sql: >-
+      SELECT status, count(*) AS sweeps, sum(processed) AS processed, sum(keys_deleted)
+      AS keys_deleted, max(outbox_oldest_age_seconds) AS outbox_oldest_age_seconds FROM
+      crank_operation WHERE event_name = 'publication_sweep' GROUP BY status
+    window: 24 hours
 metrics:
   - name: assistant_turn_success_rate
     event: assistant_turn
@@ -184,7 +246,7 @@ metrics:
 #      owner, so NO gate below can pass as checked in.
 #   2. the gate's whole `window` does not lie after the phase was verified
 #      enabled, or its switch or a source was off at any time in it -> hold.
-#   3. the `sample_nrql` result is missing or below `min_sample` -> hold
+#   3. the `sample_sql` result is missing or below `min_sample` -> hold
 #      (insufficient data).
 #   4. `kind: alerts_quiet` with `policy_confirmed: false` -> hold (nobody has
 #      confirmed the named alerts exist in the alerting tool).
@@ -192,7 +254,7 @@ metrics:
 #      no value -> hold.
 #   6. the value is `operator` the `threshold` -> breach.
 #   7. otherwise -> pass.
-# `sample_nrql` is the denominator of a ratio query, otherwise the count of
+# `sample_sql` is the denominator of a ratio query, otherwise the count of
 # the events that carry the measurement the gate reads. Two gates read a
 # stock that exists before their phase starts or a gauge that is 0 when
 # nothing happened, so their sample counts the phase's own activity instead:
@@ -208,7 +270,13 @@ metrics:
 # For an alerts_quiet gate the sample is `signal_event` narrowed by
 # `signal_filter`, so that an event from another phase, or an error event with
 # no measurement, cannot meet the floor. The value of an alerts_quiet gate is the number of its named alerts
-# that were open at any time in the window, read from the alerting tool.
+# that were open at any time in the window, read from OpenObserve's alert history.
+# That history is empty while local usage reporting is off, as the manifest
+# leaves it; an empty history is no value (docs/monitoring.md).
+# What a query answers when there is nothing to read: a `count` answers 0; a
+# `sum`, `max`, percentile, `last_value` or ratio with a zero denominator
+# answers no value (NULL); a query that fails answers no value. A field that no
+# event carried is NULL and is matched by no comparison. No value never passes.
 # `provisional` gates carry a number restated in docs/rollout-gates.md (see
 # `source`); `baseline_required` gates have none until 14 days of data exist
 # with the capability enabled.
@@ -216,17 +284,15 @@ release_gates:
   - name: priorities-apply-success
     phase: shell
     switch: null
-    kind: nrql
+    kind: sql
     status: baseline_required
     event: preference_decision
-    nrql: >-
-      SELECT filter(count(*), WHERE status = 'applied') / count(*)
-      FROM CrankOperation WHERE event_name = 'preference_decision' AND decision = 'apply'
-      SINCE 14 days ago
-    sample_nrql: >-
-      SELECT count(*)
-      FROM CrankOperation WHERE event_name = 'preference_decision' AND decision = 'apply'
-      SINCE 14 days ago
+    sql: >-
+      SELECT count(*) FILTER (WHERE status = 'applied') * 1.0 / NULLIF(count(*), 0) FROM
+      crank_operation WHERE event_name = 'preference_decision' AND decision = 'apply'
+    sample_sql: >-
+      SELECT count(*) FROM crank_operation WHERE event_name = 'preference_decision' AND
+      decision = 'apply'
     operator: below
     threshold: null
     min_sample: null
@@ -236,17 +302,16 @@ release_gates:
   - name: interactive-reply-success
     phase: interactive_replies
     switch: interactive_agent
-    kind: nrql
+    kind: sql
     status: provisional
     event: assistant_turn
-    nrql: >-
-      SELECT filter(count(*), WHERE phase = 'replied') / filter(count(*), WHERE phase = 'attempted')
-      FROM CrankOperation WHERE event_name = 'assistant_turn'
-      SINCE 7 days ago
-    sample_nrql: >-
-      SELECT filter(count(*), WHERE phase = 'attempted')
-      FROM CrankOperation WHERE event_name = 'assistant_turn'
-      SINCE 7 days ago
+    sql: >-
+      SELECT count(*) FILTER (WHERE phase = 'replied') * 1.0 / NULLIF(count(*) FILTER
+      (WHERE phase = 'attempted'), 0) FROM crank_operation WHERE event_name =
+      'assistant_turn'
+    sample_sql: >-
+      SELECT count(*) FILTER (WHERE phase = 'attempted') FROM crank_operation WHERE
+      event_name = 'assistant_turn'
     operator: below
     threshold: 0.90
     min_sample: null
@@ -265,10 +330,9 @@ release_gates:
       - repeated-failure
     signal_event: interactive_call
     signal_filter: status = 'provider_succeeded'
-    sample_nrql: >-
-      SELECT count(*)
-      FROM CrankOperation WHERE event_name = 'interactive_call' AND status = 'provider_succeeded'
-      SINCE 7 days ago
+    sample_sql: >-
+      SELECT count(*) FROM crank_operation WHERE event_name = 'interactive_call' AND
+      status = 'provider_succeeded'
     operator: above
     threshold: 0
     min_sample: null
@@ -280,17 +344,14 @@ release_gates:
   - name: interactive-time-to-first-result
     phase: interactive_replies
     switch: interactive_agent
-    kind: nrql
+    kind: sql
     status: baseline_required
     event: assistant_first_result
-    nrql: >-
-      SELECT percentile(seconds_to_first_result, 50)
-      FROM CrankOperation WHERE event_name = 'assistant_first_result'
-      SINCE 14 days ago
-    sample_nrql: >-
-      SELECT count(*)
-      FROM CrankOperation WHERE event_name = 'assistant_first_result'
-      SINCE 14 days ago
+    sql: >-
+      SELECT approx_percentile_cont(seconds_to_first_result, 0.5) FROM crank_operation
+      WHERE event_name = 'assistant_first_result'
+    sample_sql: >-
+      SELECT count(*) FROM crank_operation WHERE event_name = 'assistant_first_result'
     operator: above
     threshold: null
     min_sample: null
@@ -310,10 +371,9 @@ release_gates:
       - listing-collapse
     signal_event: inventory_health
     signal_filter: enabled_sources IS NOT NULL
-    sample_nrql: >-
-      SELECT count(*)
-      FROM CrankOperation WHERE event_name = 'inventory_health' AND enabled_sources IS NOT NULL
-      SINCE 7 days ago
+    sample_sql: >-
+      SELECT count(*) FROM crank_operation WHERE event_name = 'inventory_health' AND
+      enabled_sources IS NOT NULL
     operator: above
     threshold: 0
     min_sample: null
@@ -325,17 +385,16 @@ release_gates:
   - name: job-matches-source-unavailable
     phase: job_source
     switch: job_pipeline
-    kind: nrql
+    kind: sql
     status: provisional
     event: availability_state
-    nrql: >-
-      SELECT filter(count(*), WHERE state IN ('no_source', 'source_disabled')) / count(*)
-      FROM CrankOperation WHERE event_name = 'availability_state' AND surface = 'job_matches'
-      SINCE 7 days ago
-    sample_nrql: >-
-      SELECT count(*)
-      FROM CrankOperation WHERE event_name = 'availability_state' AND surface = 'job_matches'
-      SINCE 7 days ago
+    sql: >-
+      SELECT count(*) FILTER (WHERE state IN ('no_source', 'source_disabled')) * 1.0 /
+      NULLIF(count(*), 0) FROM crank_operation WHERE event_name = 'availability_state'
+      AND surface = 'job_matches'
+    sample_sql: >-
+      SELECT count(*) FROM crank_operation WHERE event_name = 'availability_state' AND
+      surface = 'job_matches'
     operator: above
     threshold: 0
     min_sample: null
@@ -346,17 +405,16 @@ release_gates:
   - name: assistant-ready-share
     phase: job_source
     switch: job_pipeline
-    kind: nrql
+    kind: sql
     status: baseline_required
     event: availability_state
-    nrql: >-
-      SELECT filter(count(*), WHERE state = 'ready') / count(*)
-      FROM CrankOperation WHERE event_name = 'availability_state' AND surface = 'assistant_status' AND state != 'signed_out' AND cached = false
-      SINCE 7 days ago
-    sample_nrql: >-
-      SELECT count(*)
-      FROM CrankOperation WHERE event_name = 'availability_state' AND surface = 'assistant_status' AND state != 'signed_out' AND cached = false
-      SINCE 7 days ago
+    sql: >-
+      SELECT count(*) FILTER (WHERE state = 'ready') * 1.0 / NULLIF(count(*), 0) FROM
+      crank_operation WHERE event_name = 'availability_state' AND surface =
+      'assistant_status' AND state != 'signed_out' AND cached = false
+    sample_sql: >-
+      SELECT count(*) FROM crank_operation WHERE event_name = 'availability_state' AND
+      surface = 'assistant_status' AND state != 'signed_out' AND cached = false
     operator: below
     threshold: null
     min_sample: null
@@ -366,17 +424,15 @@ release_gates:
   - name: publication-outbox-age
     phase: publication
     switch: publication_consumer
-    kind: nrql
+    kind: sql
     status: baseline_required
     event: pipeline_health
-    nrql: >-
-      SELECT max(outbox_oldest_age_seconds)
-      FROM CrankOperation WHERE event_name = 'pipeline_health' AND outbox_oldest_age_seconds IS NOT NULL
-      SINCE 24 hours ago
-    sample_nrql: >-
-      SELECT sum(processed)
-      FROM CrankOperation WHERE event_name = 'publication_sweep' AND status = 'completed'
-      SINCE 24 hours ago
+    sql: >-
+      SELECT max(outbox_oldest_age_seconds) FROM crank_operation WHERE event_name =
+      'pipeline_health' AND outbox_oldest_age_seconds IS NOT NULL
+    sample_sql: >-
+      SELECT sum(processed) FROM crank_operation WHERE event_name = 'publication_sweep'
+      AND status = 'completed'
     operator: above
     threshold: null
     min_sample: null
@@ -386,17 +442,15 @@ release_gates:
   - name: publication-to-match-lag
     phase: match_recompute
     switch: match_recompute
-    kind: nrql
+    kind: sql
     status: baseline_required
     event: matching_batch
-    nrql: >-
-      SELECT max(publication_lag_max_seconds)
-      FROM CrankOperation WHERE event_name = 'matching_batch' AND stage = 'match_recompute' AND publication_lag_count > 0
-      SINCE 14 days ago
-    sample_nrql: >-
-      SELECT count(*)
-      FROM CrankOperation WHERE event_name = 'matching_batch' AND stage = 'match_recompute' AND publication_lag_count > 0
-      SINCE 14 days ago
+    sql: >-
+      SELECT max(publication_lag_max_seconds) FROM crank_operation WHERE event_name =
+      'matching_batch' AND stage = 'match_recompute' AND publication_lag_count > 0
+    sample_sql: >-
+      SELECT count(*) FROM crank_operation WHERE event_name = 'matching_batch' AND stage
+      = 'match_recompute' AND publication_lag_count > 0
     operator: above
     threshold: null
     min_sample: null
@@ -413,10 +467,9 @@ release_gates:
       - deadline-resource-pressure
     signal_event: matching_batch
     signal_filter: stage = 'match_recompute'
-    sample_nrql: >-
-      SELECT count(*)
-      FROM CrankOperation WHERE event_name = 'matching_batch' AND stage = 'match_recompute'
-      SINCE 7 days ago
+    sample_sql: >-
+      SELECT count(*) FROM crank_operation WHERE event_name = 'matching_batch' AND stage
+      = 'match_recompute'
     operator: above
     threshold: 0
     min_sample: null
@@ -428,17 +481,17 @@ release_gates:
   - name: evidence-stale-share
     phase: organization_crawl
     switch: crawl_schedule
-    kind: nrql
+    kind: sql
     status: baseline_required
     event: pipeline_health
-    nrql: >-
-      SELECT latest(evidence_stale_rows) / latest(accepted_evidence_rows)
-      FROM CrankOperation WHERE event_name = 'pipeline_health'
-      SINCE 24 hours ago
-    sample_nrql: >-
-      SELECT sum(items_succeeded)
-      FROM CrankOperation WHERE event_name = 'source_stage' AND stage = 'company_profile_crawl' AND status = 'completed'
-      SINCE 24 hours ago
+    sql: >-
+      SELECT last_value(evidence_stale_rows ORDER BY _timestamp) FILTER (WHERE
+      evidence_stale_rows IS NOT NULL) * 1.0 / NULLIF(last_value(accepted_evidence_rows
+      ORDER BY _timestamp) FILTER (WHERE accepted_evidence_rows IS NOT NULL), 0) FROM
+      crank_operation WHERE event_name = 'pipeline_health'
+    sample_sql: >-
+      SELECT sum(items_succeeded) FROM crank_operation WHERE event_name = 'source_stage'
+      AND stage = 'company_profile_crawl' AND status = 'completed'
     operator: above
     threshold: null
     min_sample: null
@@ -447,62 +500,77 @@ release_gates:
     runbook: docs/rollout-gates.md#contextual-assistant-staged-release-492
 alerts:
   - name: repeated-failure
-    nrql: "SELECT count(*) FROM CrankOperation WHERE status = 'failed' AND event_name NOT IN ('publication_sweep', 'preference_decision') SINCE 15 minutes ago"
+    sql: "SELECT count(*) FROM crank_operation WHERE status = 'failed' AND event_name NOT IN ('publication_sweep', 'preference_decision')"
+    window: 15 minutes
     threshold: 3
     operator: above
     recovery: "Inspect sanitized AgentRun/SourceRun, then disable the affected source or capability."
   - name: no-recent-success
-    nrql: "SELECT count(*) FROM CrankOperation WHERE event_name = 'scheduled_run' AND status = 'succeeded' SINCE 6 hours ago"
+    sql: "SELECT count(*) FROM crank_operation WHERE event_name = 'scheduled_run' AND status = 'succeeded'"
+    window: 6 hours
+    # No scheduled job is enabled, so this would fire for ever. Remove this line
+    # and run `sync.py apply` when one is.
+    enabled: false
     threshold: 1
     operator: below
     recovery: "Check scheduler, overlap/stale-run state, and run the bounded recovery procedure."
   - name: deadline-resource-pressure
-    nrql: "SELECT sum(deadline_reached) FROM CrankOperation WHERE event_name = 'matching_batch' SINCE 30 minutes ago"
+    sql: "SELECT count(*) FILTER (WHERE deadline_reached) FROM crank_operation WHERE event_name = 'matching_batch'"
+    window: 30 minutes
     threshold: 1
     operator: above
     recovery: "Reduce configured bounded work or raise the approved deadline after review."
   - name: cost-limit
-    nrql: "SELECT sum(estimated_cost_usd) FROM CrankOperation WHERE event_name = 'interactive_call' SINCE 1 day ago"
+    sql: "SELECT sum(estimated_cost_usd) FROM crank_operation WHERE event_name = 'interactive_call'"
+    window: 1 day
     threshold: 10
     operator: above
     recovery: "Disable interactive_agent and inspect token/cost settings before re-enabling."
   - name: rejection-spike
-    nrql: "SELECT sum(items_failed) FROM CrankOperation WHERE event_name = 'source_stage' SINCE 30 minutes ago"
+    sql: "SELECT sum(items_failed) FROM crank_operation WHERE event_name = 'source_stage'"
+    window: 30 minutes
     threshold: 20
     operator: above
     recovery: "Inspect reason-coded source failures and isolate the source; no raw response is retained."
   - name: matching-backlog
-    nrql: "SELECT sum(users_failed) FROM CrankOperation WHERE event_name = 'matching_batch' SINCE 30 minutes ago"
+    sql: "SELECT sum(users_failed) FROM crank_operation WHERE event_name = 'matching_batch'"
+    window: 30 minutes
     threshold: 10
     operator: above
     recovery: "Inspect deadline/resource pressure and keep the job_pipeline capability disabled until safe."
   - name: zero-enabled-sources
-    nrql: "SELECT count(*) FROM CrankOperation WHERE event_name = 'inventory_health' AND enabled_sources = 0 SINCE 30 minutes ago"
+    sql: "SELECT count(*) FROM crank_operation WHERE event_name = 'inventory_health' AND enabled_sources = 0"
+    window: 30 minutes
     threshold: 1
     operator: above
     recovery: "Run seed_job_sources --dry-run then seed_job_sources; verify with crawl_status."
   - name: zero-active-listings
-    nrql: "SELECT count(*) FROM CrankOperation WHERE event_name = 'inventory_health' AND active_listings = 0 AND enabled_sources > 0 SINCE 30 minutes ago"
+    sql: "SELECT count(*) FROM crank_operation WHERE event_name = 'inventory_health' AND active_listings = 0 AND enabled_sources > 0"
+    window: 30 minutes
     threshold: 1
     operator: above
     recovery: "Run crawl_status and trigger one bounded crawl; check provider credentials and adapter state."
   - name: recurring-helpfulness-gaps
-    nrql: "SELECT count(*) FROM CrankOperation WHERE event_name = 'job_search_helpfulness_gap' SINCE 1 day ago"
+    sql: "SELECT count(*) FROM crank_operation WHERE event_name = 'job_search_helpfulness_gap'"
+    window: 1 day
     threshold: 3
     operator: above
     recovery: "Inspect assistant/LLM grounding: verify the orchestrator provider is selected in production and the anti-echo guard is intact."
   - name: stale-inventory
-    nrql: "SELECT count(*) FROM CrankOperation WHERE event_name = 'inventory_health' AND stale_sources > 0 SINCE 30 minutes ago"
+    sql: "SELECT count(*) FROM crank_operation WHERE event_name = 'inventory_health' AND stale_sources > 0"
+    window: 30 minutes
     threshold: 1
     operator: above
     recovery: "Verify CRAWL_CRON_ENABLED and the crawl CronJobs are unsuspended, then run a bounded schedule_crawls."
   - name: repeated-failures
-    nrql: "SELECT count(*) FROM CrankOperation WHERE event_name = 'inventory_health' AND repeated_failure_sources > 0 SINCE 30 minutes ago"
+    sql: "SELECT count(*) FROM crank_operation WHERE event_name = 'inventory_health' AND repeated_failure_sources > 0"
+    window: 30 minutes
     threshold: 1
     operator: above
     recovery: "Inspect sanitized CrawlRun history, isolate the failing source, and re-enable only after a confirmed healthy run."
   - name: listing-collapse
-    nrql: "SELECT count(*) FROM CrankOperation WHERE event_name = 'inventory_health' AND collapsed_sources > 0 SINCE 30 minutes ago"
+    sql: "SELECT count(*) FROM crank_operation WHERE event_name = 'inventory_health' AND collapsed_sources > 0"
+    window: 30 minutes
     threshold: 1
     operator: above
     recovery: "Inspect the source that lost all active listings and re-run a bounded crawl before re-seeding or re-enabling."

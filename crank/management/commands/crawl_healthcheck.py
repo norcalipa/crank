@@ -4,7 +4,7 @@
 
 Exits non-zero when the inventory is unhealthy so a Kubernetes CronJob or
 external monitor can surface it, and emits a bounded ``inventory_health``
-New Relic event for dashboard/alert queries. No credentials or provider calls
+telemetry event for dashboard/alert queries. No credentials or provider calls
 are made, so the command is safe to run on any schedule, including before the
 crawl is ever enabled.
 """
@@ -25,7 +25,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--no-emit",
             action="store_true",
-            help="Skip the New Relic telemetry event (useful for local checks).",
+            help="Skip the telemetry event (useful for local checks).",
         )
 
     def _emit_pipeline_health(self):

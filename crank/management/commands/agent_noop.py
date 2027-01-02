@@ -4,7 +4,7 @@
 
 Disabled by default (``AGENT_NOOP_ENABLED``). When enabled it exercises the
 full idempotent run lifecycle (claim -> finalize) and the Kubernetes CronJob
-wiring end to end, recording a run and emitting New Relic events.
+wiring end to end, recording a run and emitting telemetry events.
 """
 from crank.management.base import AgentRunCommand
 

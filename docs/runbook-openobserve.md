@@ -13,11 +13,17 @@ If the volume commands have been run on this host before, including the first
 version of them, **do not create it again**. Confirm it (*sudo*):
 
 ```sh
+{
 sudo findmnt /data/openobserve/mnt
 sudo df -h /data/openobserve/mnt
 sudo stat -c '%u:%g %a' /data/openobserve/mnt/data
 grep -c '^/data/openobserve/volume\.img ' /etc/fstab
+}
 ```
+
+Paste the whole block, braces included: the shell then reads all of it before
+it runs anything, so a password prompt or an editor cannot swallow the lines
+still to come.
 
 It is ready when `findmnt` shows one `ext4` line on a `/dev/loop` device, `df`
 shows a size of just under 10 GiB, `stat` prints `10000:10000 750` (or
@@ -39,7 +45,7 @@ here is done by hand.
 |---|---|
 | Manifest | [`ops/openobserve/openobserve.yml`](../ops/openobserve/openobserve.yml), namespace `observability` |
 | Streams | [`ops/openobserve/streams.yml`](../ops/openobserve/streams.yml) |
-| Alerts | the `server_alerts` block of [`monitoring.yaml`](./monitoring.yaml) |
+| Alerts | the `server_alerts` and `alerts` blocks of [`monitoring.yaml`](./monitoring.yaml) |
 | Data | a 10 GiB filesystem image, `/data/openobserve/volume.img`, mounted at `/data/openobserve/mnt` |
 | Web page | `http://192.168.0.10:30580`, local network only |
 | Retention | 30 days for logs, 14 days for traces |
@@ -162,6 +168,7 @@ Use a long random one from a password manager and keep it there. OpenObserve
 refuses to start the first time with a password that breaks the rule.
 
 ```sh
+{
 k3s kubectl create namespace observability
 umask 077; F="$(mktemp)" && "${EDITOR:-nano}" "$F" && [ -s "$F" ] &&
   k3s kubectl -n observability delete secret openobserve-root --ignore-not-found &&
@@ -171,6 +178,7 @@ shred -u "$F"
 [ "$made" = 0 ] &&
   k3s kubectl apply -f ops/openobserve/openobserve.yml &&
   k3s kubectl -n observability rollout status deployment/openobserve
+}
 ```
 
 `AlreadyExists` for the namespace is harmless. It worked when the block ends
@@ -209,6 +217,7 @@ A log line `ZO_ROOT_USER_PASSWORD is too weak` means the password broke the rule
 above. To replace the Secret:
 
 ```sh
+{
 umask 077; F="$(mktemp)" && "${EDITOR:-nano}" "$F" && [ -s "$F" ] &&
   k3s kubectl -n observability delete secret openobserve-root --ignore-not-found &&
   k3s kubectl -n observability create secret generic openobserve-root --from-env-file="$F"
@@ -217,6 +226,7 @@ shred -u "$F"
 [ "$made" = 0 ] &&
   k3s kubectl -n observability rollout restart deployment/openobserve &&
   k3s kubectl -n observability rollout status deployment/openobserve
+}
 ```
 
 The Secret sets the password only on the **first** successful start. After that,
@@ -277,6 +287,8 @@ k3s kubectl -n crank create secret generic crank-telemetry --from-env-file="$HOM
   k3s kubectl -n crank rollout status deployment/crank --timeout=300s
 ```
 
+Then run the two checks under [Rotate a token](#rotate-a-token).
+
 If the block stops after printing `created`, fix the error, run `shred -u` on the
 token file if it is still there, and paste only the last two lines. If it stops
 before that, run `shred -u` on the token file, which holds a live token.
@@ -313,15 +325,22 @@ Do this once crank is sending, or `crank-silent` fires every hour.
 | `crank-silent` | no heartbeat for 15 minutes | check the web pods, `/healthz/ready/` and the `crank-telemetry` Secret |
 | `crank-errors` | more than 5 error records in 15 minutes | search `crank_app` for `record_type = 'error'` |
 
-After changing `server_alerts` or `streams.yml`, run `oo apply`. `oo check`
+`apply` also creates the 12 application alerts, the `alerts` block. They read
+the `crank_operation` stream, and each one's `recovery` text says what to do.
+`no-recent-success` is created switched off: no scheduled job is enabled, so it
+would fire every hour. When one is, remove its `enabled: false` line from
+`monitoring.yaml` and run `oo apply`. Switching it on in the web page does not
+last: `oo check` reports it and the next `apply` switches it off again.
+
+After changing `server_alerts`, `alerts` or `streams.yml`, run `oo apply`. `oo check`
 exits 1 and names each difference, 0 when there is none (alerts waiting for a
 destination do not count), and 2 when it could not ask the server.
 
 `apply` never deletes. An alert that was renamed or removed in the file stays on
 the server and keeps sending, so `check` reports every enabled alert that is not
-in `server_alerts`. Delete it in the web page (Reliability, Alerts, choose All
-states, then Delete in the row's menu). Add alerts you want to keep to the file;
-a disabled one is listed as `IGNORED` and does not count.
+in `monitoring.yaml`. Delete it in the web page (Reliability, Alerts, choose All
+states, then Delete in the row's menu). Add alerts you want to keep to
+`server_alerts`; a disabled one is listed as `IGNORED` and does not count.
 
 OpenObserve cannot report that its own server is down. That is left to
 monitoring outside this server.
@@ -352,12 +371,12 @@ and apply. The block asks for the `sudo` password first:
 sudo -v &&
   git switch main && git pull --ff-only &&
   k3s kubectl -n observability scale deployment/openobserve --replicas=0 &&
-  { k3s kubectl -n observability wait --for=delete pod -l app.kubernetes.io/name=openobserve --timeout=120s || true; } &&
-  pods="$(k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve -o name)" && [ -z "$pods" ] &&
+  { k3s kubectl -n observability wait --for=delete pod -l app.kubernetes.io/name=openobserve --field-selector='status.phase!=Failed,status.phase!=Succeeded' --timeout=120s || true; } &&
+  pods="$(k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve --field-selector='status.phase!=Failed,status.phase!=Succeeded' -o name)" && [ -z "$pods" ] &&
   sudo cp -a /data/openobserve/mnt/data/db "/data/openobserve/db-before-upgrade-$(date +%F-%H%M)" &&
   k3s kubectl apply -f ops/openobserve/openobserve.yml &&
   k3s kubectl -n observability rollout status deployment/openobserve &&
-  k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve -o jsonpath='{.items[*].spec.containers[*].image}{"\n"}' &&
+  k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve --field-selector='status.phase!=Failed,status.phase!=Succeeded' -o jsonpath='{.items[*].spec.containers[*].image}{"\n"}' &&
   oo check
 ```
 
@@ -374,8 +393,15 @@ upgraded database. Check the server with
 `oo check`, or go back.
 
 To go back, stop OpenObserve, put the saved database back, and apply the manifest
-from before the upgrade. In the first line, replace `DATE` with the saved
-directory's ending and `COMMIT` with the last commit before the upgrade, from
+from before the upgrade. List the saved copies (*sudo*):
+
+```sh
+sudo ls /data/openobserve
+```
+
+In the first line of the block below, replace `DATE` with what follows
+`db-before-upgrade-` in the saved copy's name, and `COMMIT` with the last commit
+before the upgrade, from
 `git log --oneline -5 -- ops/openobserve/openobserve.yml`:
 
 ```sh
@@ -385,19 +411,20 @@ sudo test -d "/data/openobserve/db-before-upgrade-$D" &&
   sudo test ! -e /data/openobserve/mnt/data/db-restore &&
   git cat-file -e "${C}:ops/openobserve/openobserve.yml" &&
   k3s kubectl -n observability scale deployment/openobserve --replicas=0 &&
-  { k3s kubectl -n observability wait --for=delete pod -l app.kubernetes.io/name=openobserve --timeout=120s || true; } &&
-  pods="$(k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve -o name)" && [ -z "$pods" ] &&
+  { k3s kubectl -n observability wait --for=delete pod -l app.kubernetes.io/name=openobserve --field-selector='status.phase!=Failed,status.phase!=Succeeded' --timeout=120s || true; } &&
+  pods="$(k3s kubectl -n observability get pods -l app.kubernetes.io/name=openobserve --field-selector='status.phase!=Failed,status.phase!=Succeeded' -o name)" && [ -z "$pods" ] &&
   sudo cp -a "/data/openobserve/db-before-upgrade-$D" /data/openobserve/mnt/data/db-restore &&
   sudo mv /data/openobserve/mnt/data/db /data/openobserve/mnt/data/db-failed &&
   sudo mv /data/openobserve/mnt/data/db-restore /data/openobserve/mnt/data/db &&
-  git show "${C}:ops/openobserve/openobserve.yml" | k3s kubectl apply -f -
+  git show "${C:?}:ops/openobserve/openobserve.yml" | k3s kubectl apply -f -
 ```
 
 It worked when the last lines say `configured` or `unchanged`. It changes
 nothing if `DATE` or `COMMIT` is wrong, or if `db-failed` or `db-restore` is
 left in `/data/openobserve/mnt/data` from an earlier try. A `db-restore` left by
 a failed copy can be deleted. If only the last line failed, the database is
-already back: run that line again. After any other failure, do not start
+already back: run that line again (in a new terminal, set `C` first; without
+it the line stops). After any other failure, do not start
 OpenObserve until `db` is in that directory: get help if it is not.
 
 Delete `db-failed` and the saved copy once the server has run well.
